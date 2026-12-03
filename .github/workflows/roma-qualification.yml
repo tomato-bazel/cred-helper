@@ -1,0 +1,174 @@
+name: Roma qualification
+
+on:
+  push:
+    branches: [ci/roma-qualification]
+    paths: [.github/roma-qualification/activate]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: roma-qualification-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  roma:
+    name: Roma alpha.4 on Boston
+    if: ${{ github.ref == 'refs/heads/ci/roma-qualification' && !github.event.deleted }}
+    runs-on: boston-linux-x64-roma-ci
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Mint Roma release-read token
+        id: roma_read
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.FASTVERK_APP_ID }}
+          private-key: ${{ secrets.FASTVERK_APP_PRIVATE_KEY }}
+          owner: tomato-bazel
+          repositories: roma
+          permission-contents: read
+      - name: Isolate Roma from Bazel and host caches
+        id: environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          scratch=$(mktemp -d "$RUNNER_TEMP/roma-qualification.XXXXXX")
+          mkdir "$scratch/home" "$scratch/bin"
+          ln -s "$(command -v gh)" "$scratch/bin/gh"
+          isolated_path="$scratch/bin:/usr/bin:/bin"
+          if PATH="$isolated_path" command -v bazel || PATH="$isolated_path" command -v bazelisk; then
+            echo "::error::Bazel must be absent from the Roma PATH."
+            exit 1
+          fi
+          printf 'home=%s\npath=%s\n' "$scratch/home" "$isolated_path" >> "$GITHUB_OUTPUT"
+      - name: Build credential helper release artifacts and run local tests with Roma
+        uses: tomato-bazel/setup-tbzl/roma@d4198ff8b1317fa5d1f86e5b2bbe9d2d51d139ab # roma-v0.1.0
+        env:
+          HOME: ${{ steps.environment.outputs.home }}
+          PATH: ${{ steps.environment.outputs.path }}
+        with:
+          version: v0.1.0-alpha.4
+          source: 2762ac4ccdffc9b9662a9b34afc92912874e0025
+          sha256: 34f5303bb65e19a06579f9d29842d399a93a7c680e5688c71bf6c1ccec5dfbc1
+          release-token: ${{ steps.roma_read.outputs.token }}
+          resolve-native-modules: 'true'
+          registries: |
+            https://registry.tbzl.dev
+            https://bcr.bazel.build
+          build-args: |
+            --platform=//tools/oci:linux_amd64
+            //cred-helper:cred_helper
+            //cred-helper:cred_helper_layer
+            //oidc:fastverk-oidc
+          test-args: |
+            //cred-helper:cred_helper_test
+            //credresolve:credresolve_test
+            //oidc:fastverk-oidc_test
+      - name: Capture roma qualification evidence
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/roma-evidence"
+          manifest="$RUNNER_TEMP/roma-evidence/sha256.txt"
+          printf '%s\n' "$(git rev-parse HEAD)" > "$RUNNER_TEMP/roma-evidence/commit.txt"
+          products=roma-out/bin
+          missing=0
+          : > "$manifest"
+          for artifact in cred-helper/cred_helper cred-helper/cred_helper_layer.tar oidc/fastverk-oidc; do
+            if [[ ! -f "$products/$artifact" ]]; then
+              echo "::error::Missing product $artifact"
+              missing=1
+              continue
+            fi
+            (cd "$products" && sha256sum "$artifact") >> "$manifest"
+          done
+          test "$missing" -eq 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: roma-qualification
+          path: ${{ runner.temp }}/roma-evidence/
+          if-no-files-found: error
+          retention-days: 7
+
+  bazel:
+    name: Bazel baseline and comparison on Boston
+    needs: roma
+    if: ${{ !cancelled() && github.ref == 'refs/heads/ci/roma-qualification' && !github.event.deleted }}
+    runs-on: boston-linux-x64-roma-ci
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: bazel-contrib/setup-bazel@bbf8fe8b219f642c7f8bc673215f28eb1d9dec51
+        with:
+          bazelisk-cache: false
+          disk-cache: false
+          repository-cache: false
+      - name: Build credential helper release artifacts and run local tests with Bazel
+        id: bazel_ci
+        shell: bash
+        run: |
+          set -euo pipefail
+          scratch=$(mktemp -d "$RUNNER_TEMP/bazel-qualification.XXXXXX")
+          printf 'BAZEL_QUALIFICATION_ROOT=%s\n' "$scratch" >> "$GITHUB_ENV"
+          bazel=(bazel --nosystem_rc --nohome_rc "--output_user_root=$scratch")
+          flags=(--registry=https://registry.tbzl.dev/ --registry=https://bcr.bazel.build/
+            --remote_cache= --remote_executor= --jobs=4)
+          "${bazel[@]}" build "${flags[@]}" --platforms=//tools/oci:linux_amd64 \
+            //cred-helper:cred_helper //cred-helper:cred_helper_layer //oidc:fastverk-oidc
+          "${bazel[@]}" test "${flags[@]}" --test_output=errors \
+            //cred-helper:cred_helper_test //credresolve:credresolve_test //oidc:fastverk-oidc_test
+      - name: Capture bazel qualification evidence
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/bazel-evidence"
+          manifest="$RUNNER_TEMP/bazel-evidence/sha256.txt"
+          printf '%s\n' "$(git rev-parse HEAD)" > "$RUNNER_TEMP/bazel-evidence/commit.txt"
+          products=bazel-bin
+          missing=0
+          : > "$manifest"
+          for artifact in cred-helper/cred_helper cred-helper/cred_helper_layer.tar oidc/fastverk-oidc; do
+            if [[ ! -f "$products/$artifact" ]]; then
+              echo "::error::Missing product $artifact"
+              missing=1
+              continue
+            fi
+            (cd "$products" && sha256sum "$artifact") >> "$manifest"
+          done
+          test "$missing" -eq 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bazel-qualification
+          path: ${{ runner.temp }}/bazel-evidence/
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/download-artifact@v4
+        if: always()
+        with:
+          name: roma-qualification
+          path: ${{ runner.temp }}/downloaded-roma-evidence
+      - name: Compare exact commit and qualification evidence
+        if: always()
+        shell: bash
+        env:
+          ROMA_RESULT: ${{ needs.roma.result }}
+          BAZEL_RESULT: ${{ steps.bazel_ci.outcome }}
+        run: |
+          set -euo pipefail
+          roma="$RUNNER_TEMP/downloaded-roma-evidence"
+          bazel="$RUNNER_TEMP/bazel-evidence"
+          diff -u "$roma/commit.txt" "$bazel/commit.txt"
+          diff -u "$roma/sha256.txt" "$bazel/sha256.txt"
+          test "$ROMA_RESULT" = success && test "$BAZEL_RESULT" = success
