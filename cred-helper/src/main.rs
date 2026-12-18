@@ -165,7 +165,7 @@ fn respond(body: &str) -> String {
     // referenced `credresolve::config`, so the linker dead-code-eliminated the
     // entire feature: the released binary contained no `awsEcr`, no
     // `hostPatterns`, not even the `FASTVERK_CRED_CONFIG` string. Every layer
-    // around it was live and correct — the CRD, CredentialSet/aion-ecr, five
+    // around it was live and correct — the CRD, CredentialSet/gnomon-ecr, five
     // ConfigSets, the rendered credentials.json, the mount, the env var, the
     // unscoped --credential_helper — and the helper still answered
     // `{"headers":{}}` for ECR, so every private-ECR oci.pull base 401'd

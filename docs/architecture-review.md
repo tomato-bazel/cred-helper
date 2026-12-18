@@ -162,7 +162,7 @@ this helper about *every* URI it fetches: `bcr.bazel.build`,
 `static.crates.io`, zig SDK mirrors, `registry.tbzl.dev`. Erroring on every
 miss would fail every anonymous fetch in the fleet.
 
-⚠ The two invocation styles coexist today: `aion-mono`'s workflows scope it
+⚠ The two invocation styles coexist today: `gnomon-mono`'s workflows scope it
 (`--credential_helper=rbe.tbzl.dev=/tmp/cred-helper`), the CI image does not.
 Any strictness design must be correct under **both**.
 
@@ -381,7 +381,7 @@ Eight edits, all in Rust, plus a release:
 | 8 | `connection.proto:105` | the comment enumerating providers |
 
 …then merge to `main`, wait for the tag-gated release, and **re-pin
-`url` + `sha256` in every consumer**: `aion-mono`'s three workflow blocks (all
+`url` + `sha256` in every consumer**: `gnomon-mono`'s three workflow blocks (all
 currently on `credhelper-a920bfbf49ea`), `setup-tbzl`'s `action.yml:78`, the CI
 image, and five ConfigSet org manifests.
 
@@ -533,7 +533,7 @@ this repository's surface; no change to them is proposed in either PR.)*
    HTTP Basic via `-u`, so not literally `-d client_secret=` — but still argv.
    Exposure is the transient `curl` every `RBE_TOKEN_REFRESH_SECS` (2400s).
 
-2. ⛔⛔ **GitHub Actions runners** — `aion-mono/.github/workflows/build.yml`, three
+2. ⛔⛔ **GitHub Actions runners** — `gnomon-mono/.github/workflows/build.yml`, three
    copies (`239-268`, `663-694`, `1097-1128`) plus `release-toolchain.yml:184`.
    The refresh loop is `nohup bash -c '…'"$RBE_CLIENT_SECRET"'…' &`, which
    **interpolates the plaintext secret into the script text that becomes
@@ -816,7 +816,7 @@ proto-ized behavior would be worse than the status quo.
 ## 8 · Sequence
 
 ⚠ Three repos consume this by pinned `url` + `sha256`
-(`aion-mono` ×3 blocks, `setup-tbzl`, the CI image, five ConfigSet org
+(`gnomon-mono` ×3 blocks, `setup-tbzl`, the CI image, five ConfigSet org
 manifests). Any step that changes the binary needs a release and a coordinated
 re-pin. The sequence below is ordered so **the highest-value step is also the
 one with the smallest blast radius**, and so nothing depends on a step that has

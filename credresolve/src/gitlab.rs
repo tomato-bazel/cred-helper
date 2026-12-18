@@ -356,7 +356,7 @@ mod tests {
     #[test]
     fn detects_registry_uris() {
         assert!(is_package_registry_uri(
-            "https://gitlab.example.com/api/v4/projects/121/packages/npm/@aion/auth-model/-/@aion/auth-model-0.1.4.tgz"
+            "https://gitlab.example.com/api/v4/projects/121/packages/npm/@gnomon/auth-model/-/@gnomon/auth-model-0.1.4.tgz"
         ));
         assert!(is_package_registry_uri(
             "https://gitlab.example.com/api/v4/projects/121/packages/maven/com/x/1.0/x-1.0.jar"

@@ -114,7 +114,7 @@ pub fn resolve(req_uri: &str) -> Result<Option<ResolvedCred>> {
     // rewrites in place. We read it fresh on every invocation and tell Bazel to
     // re-invoke us before the token's TTL, so a build longer than the token
     // lifetime keeps working instead of dying UNAUTHENTICATED mid-way. See
-    // aion-idp-build-rbe-token-expiry.
+    // gnomon-idp-build-rbe-token-expiry.
     if let Some(secret) = host_file_token(host) {
         return Ok(Some(ResolvedCred {
             header: "Authorization".to_string(),
@@ -608,7 +608,7 @@ mod tests {
         // 64-hex => OAuth-shaped => not registry-capable.
         std::env::set_var(env_var, "a".repeat(64));
 
-        let uri = format!("https://{host}/api/v4/projects/121/packages/npm/@aion/x/-/x-0.1.0.tgz");
+        let uri = format!("https://{host}/api/v4/projects/121/packages/npm/@gnomon/x/-/x-0.1.0.tgz");
         let cred = super::resolve(&uri).unwrap().expect("a credential");
         assert_eq!(cred.header, "Authorization");
         let warning = cred.warning.expect("a re-mint warning for the OAuth token");
@@ -636,7 +636,7 @@ mod tests {
         with_gitlab_registry(&dir, host, env_var);
         std::env::set_var(env_var, "glpat-EXAMPLEEXAMPLEEXAMPLE");
 
-        let uri = format!("https://{host}/api/v4/projects/121/packages/npm/@aion/x/-/x-0.1.0.tgz");
+        let uri = format!("https://{host}/api/v4/projects/121/packages/npm/@gnomon/x/-/x-0.1.0.tgz");
         let cred = super::resolve(&uri).unwrap().expect("a credential");
         assert!(cred.warning.is_none(), "a PAT must not warn");
         assert!(cred.value.starts_with("Bearer glpat-"));
