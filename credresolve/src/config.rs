@@ -267,7 +267,7 @@ mod tests {
     fn ecr_arm_prefers_the_docker_config_over_minting() {
         let dir = std::env::temp_dir().join(format!("fvk-dockercfg-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let host = "042825952740.dkr.ecr.us-east-1.amazonaws.com";
+        let host = "123456789012.dkr.ecr.us-east-1.amazonaws.com";
         // what `crane auth login` writes: base64("AWS:<password>")
         let want = "QVdTOnBhc3N3b3Jk";
         std::fs::write(
@@ -324,7 +324,7 @@ mod tests {
     fn gitlab_cfg(var: &str) -> String {
         format!(
             r#"{{ "arms": [
-              {{ "hostPatterns": ["gitlab.savvifi.com", "*.gitlab.savvifi.com"],
+              {{ "hostPatterns": ["gitlab.example.com", "*.gitlab.example.com"],
                  "header": "Authorization", "valuePrefix": "Bearer ",
                  "secret": {{ "env": {{ "name": "{var}" }} }} }}
             ] }}"#
@@ -336,11 +336,11 @@ mod tests {
         let var = "CREDTEST_GL_MATCH";
         let cfg = gitlab_cfg(var);
         std::env::set_var(var, "glpat-xyz");
-        let c = resolve_in(&cfg, "gitlab.savvifi.com").expect("arm match");
+        let c = resolve_in(&cfg, "gitlab.example.com").expect("arm match");
         assert_eq!(c.header, "Authorization");
         assert_eq!(c.value, "Bearer glpat-xyz");
         // wildcard arm too
-        assert!(resolve_in(&cfg, "registry.gitlab.savvifi.com").is_some());
+        assert!(resolve_in(&cfg, "registry.gitlab.example.com").is_some());
         std::env::remove_var(var);
     }
 
@@ -349,15 +349,15 @@ mod tests {
         // The env isn't set → the arm can't resolve → None (caller falls through).
         let var = "CREDTEST_GL_UNSET";
         std::env::remove_var(var);
-        assert!(resolve_in(&gitlab_cfg(var), "gitlab.savvifi.com").is_none());
+        assert!(resolve_in(&gitlab_cfg(var), "gitlab.example.com").is_none());
     }
 
     #[test]
     fn unmatched_host_and_malformed_are_none() {
         let cfg = gitlab_cfg("CREDTEST_GL_NONE");
         assert!(resolve_in(&cfg, "github.com").is_none());
-        assert!(resolve_in("not json", "gitlab.savvifi.com").is_none());
-        assert!(resolve_in(r#"{"arms":[]}"#, "gitlab.savvifi.com").is_none());
+        assert!(resolve_in("not json", "gitlab.example.com").is_none());
+        assert!(resolve_in(r#"{"arms":[]}"#, "gitlab.example.com").is_none());
     }
 
     #[test]

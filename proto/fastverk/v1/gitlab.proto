@@ -24,7 +24,7 @@ package fastverk.v1;
 // the authenticated user (the OAuth token is the bearer). Serializes to
 // the JSON GitLab expects; built by gitlab::mint_pat_request.
 message MintPatRequest {
-  // PAT name, e.g. "fastverk-gitlab.savvifi.com".
+  // PAT name, e.g. "fastverk-gitlab.example.com".
   string name = 1;
   // Scopes to grant. We request ["read_api"], which covers package-registry
   // reads (and API reads) without granting write.

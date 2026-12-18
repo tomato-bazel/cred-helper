@@ -43,7 +43,7 @@ use crate::proto::{MintPatRequest, MintPatResponse};
 pub const MINT_SCOPE: &str = "read_api";
 
 /// Stable PAT name for a host, so a re-mint is recognizable (and revocable)
-/// in the user's GitLab token list. E.g. `fastverk-gitlab.savvifi.com`.
+/// in the user's GitLab token list. E.g. `fastverk-gitlab.example.com`.
 #[must_use]
 pub fn pat_name(host: &str) -> String {
     format!("fastverk-{host}")
@@ -126,7 +126,7 @@ pub fn is_package_registry_uri(uri: &str) -> bool {
 
 /// The one-line, copy-pasteable hint we surface when a GitLab registry fetch
 /// is about to use an OAuth-only token. `id` is the connection id (e.g.
-/// `gitlab` or `gitlab.savvifi.com`).
+/// `gitlab` or `gitlab.example.com`).
 #[must_use]
 pub fn refresh_hint(id: &str) -> String {
     format!(
@@ -322,31 +322,31 @@ mod tests {
     #[test]
     fn endpoint_and_name() {
         assert_eq!(
-            mint_pat_endpoint("gitlab.savvifi.com"),
-            "https://gitlab.savvifi.com/api/v4/user/personal_access_tokens"
+            mint_pat_endpoint("gitlab.example.com"),
+            "https://gitlab.example.com/api/v4/user/personal_access_tokens"
         );
-        assert_eq!(pat_name("gitlab.savvifi.com"), "fastverk-gitlab.savvifi.com");
+        assert_eq!(pat_name("gitlab.example.com"), "fastverk-gitlab.example.com");
     }
 
     #[test]
     fn request_body_is_well_formed() {
-        let req = mint_pat_request("gitlab.savvifi.com", "2027-06-15");
+        let req = mint_pat_request("gitlab.example.com", "2027-06-15");
         assert_eq!(req.scopes, vec![MINT_SCOPE.to_string()]);
         assert_eq!(
             mint_pat_request_json(&req),
-            r#"{"name":"fastverk-gitlab.savvifi.com","scopes":["read_api"],"expires_at":"2027-06-15"}"#
+            r#"{"name":"fastverk-gitlab.example.com","scopes":["read_api"],"expires_at":"2027-06-15"}"#
         );
     }
 
     #[test]
     fn parses_mint_response() {
         // Shape of a real GitLab >= 16.1 reply (token redacted-style value).
-        let body = r#"{"id":123,"name":"fastverk-gitlab.savvifi.com","revoked":false,
+        let body = r#"{"id":123,"name":"fastverk-gitlab.example.com","revoked":false,
             "scopes":["read_api"],"token":"glpat-EXAMPLEEXAMPLE","expires_at":"2027-06-15"}"#;
         let r = parse_mint_pat_response(body).expect("token present");
         assert_eq!(r.token, "glpat-EXAMPLEEXAMPLE");
         assert_eq!(r.id, 123);
-        assert_eq!(r.name, "fastverk-gitlab.savvifi.com");
+        assert_eq!(r.name, "fastverk-gitlab.example.com");
         assert_eq!(r.expires_at, "2027-06-15");
         assert_eq!(r.scopes, vec!["read_api".to_string()]);
         // An error reply (no token) -> None, so the caller can fall back.
@@ -356,25 +356,25 @@ mod tests {
     #[test]
     fn detects_registry_uris() {
         assert!(is_package_registry_uri(
-            "https://gitlab.savvifi.com/api/v4/projects/121/packages/npm/@aion/auth-model/-/@aion/auth-model-0.1.4.tgz"
+            "https://gitlab.example.com/api/v4/projects/121/packages/npm/@aion/auth-model/-/@aion/auth-model-0.1.4.tgz"
         ));
         assert!(is_package_registry_uri(
-            "https://gitlab.savvifi.com/api/v4/projects/121/packages/maven/com/x/1.0/x-1.0.jar"
+            "https://gitlab.example.com/api/v4/projects/121/packages/maven/com/x/1.0/x-1.0.jar"
         ));
         // A plain API call is NOT a registry path.
         assert!(!is_package_registry_uri(
-            "https://gitlab.savvifi.com/api/v4/projects/121"
+            "https://gitlab.example.com/api/v4/projects/121"
         ));
         // A repo clone is not a registry path.
         assert!(!is_package_registry_uri(
-            "https://gitlab.savvifi.com/group/repo.git/info/refs"
+            "https://gitlab.example.com/group/repo.git/info/refs"
         ));
     }
 
     #[test]
     fn hint_names_the_connection_and_refresh() {
-        let h = refresh_hint("gitlab.savvifi.com");
-        assert!(h.contains("fv connect gitlab.savvifi.com --refresh"));
+        let h = refresh_hint("gitlab.example.com");
+        assert!(h.contains("fv connect gitlab.example.com --refresh"));
         assert!(h.contains("401"));
     }
 
