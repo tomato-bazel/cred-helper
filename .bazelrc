@@ -1,4 +1,4 @@
-# fastverk/cred-helper — build config. All deps are public (BCR + crates.io),
+# tomato-bazel/cred-helper — build config. All deps are public (BCR + crates.io),
 # so no credential helper / registry auth is needed to build this repo.
 
 common --registry=https://bcr.bazel.build/

@@ -1,4 +1,4 @@
-//! fastverk universal Bazel credential helper.
+//! The Tomato Bazel universal Bazel credential helper.
 //!
 //! Resolves the auth header for a Bazel fetch URI from the connection
 //! registry + pluggable secret backends (`credresolve`). A single unscoped
@@ -19,7 +19,7 @@ use std::io::{Read, Write};
 const EMPTY: &str = "{\"headers\":{}}";
 
 /// Hosts that MUST authenticate, comma-separated. See `required_hosts`.
-const REQUIRE_ENV: &str = "FASTVERK_CRED_REQUIRE";
+const REQUIRE_ENV: &str = "TBZL_CRED_REQUIRE";
 
 fn main() -> std::process::ExitCode {
     // Lenient on the subcommand: only `get` does anything.
@@ -64,8 +64,8 @@ fn main() -> std::process::ExitCode {
                  {host} would have answered UNAUTHENTICATED — which reads as a broken \
                  endpoint or an expired token.\n\
                  \n\
-                 Check that FASTVERK_TOKEN_FILE_{} names a readable, non-empty file (or that \
-                 FASTVERK_TOKEN_{} is set, or that a credentials.json arm matches).",
+                 Check that TBZL_TOKEN_FILE_{} names a readable, non-empty file (or that \
+                 TBZL_TOKEN_{} is set, or that a credentials.json arm matches).",
                 env_suffix(&host),
                 env_suffix(&host),
             );
@@ -94,7 +94,7 @@ fn is_anonymous(out: &str) -> bool {
     out.trim() == EMPTY || out.contains("\"headers\":{}") || out.contains("[\"\"]")
 }
 
-/// The request's host, if `FASTVERK_CRED_REQUIRE` lists it.
+/// The request's host, if `TBZL_CRED_REQUIRE` lists it.
 fn required_miss(body: &str) -> Option<String> {
     let uri = credresolve::uri::parse_request_uri(body)?;
     let host = credresolve::uri::host_of(&uri).to_ascii_lowercase();
@@ -105,14 +105,14 @@ fn required_miss(body: &str) -> Option<String> {
     host_is_required(&raw, &host).then_some(host)
 }
 
-/// Whether `require_list` (the raw `FASTVERK_CRED_REQUIRE` value) names `host`.
+/// Whether `require_list` (the raw `TBZL_CRED_REQUIRE` value) names `host`.
 ///
 /// ⚠ Matching is exact and case-insensitive on the HOST only — no wildcards. A wildcard here
 /// would let `*` sneak in as "require everything", which is the global strict mode this
 /// deliberately does not offer.
 ///
 /// ⭐ Split out from [`required_miss`] so the MATCHING RULE is testable without touching the
-/// process environment. That is not tidiness: `FASTVERK_CRED_REQUIRE` has one fixed name, Rust
+/// process environment. That is not tidiness: `TBZL_CRED_REQUIRE` has one fixed name, Rust
 /// runs tests as threads of one process, and the previous shape left the rule reachable only
 /// through a `set_var` no test was willing to do. Verified by mutation — inverting `h == host`
 /// to `h != host`, i.e. "require every host EXCEPT this one", passed the entire suite.
@@ -157,14 +157,14 @@ fn respond(body: &str) -> String {
     }
 
     // Then the CONFIG-DRIVEN arms (`credresolve::config`): a CredentialSet
-    // rendered to $FASTVERK_CRED_CONFIG and mounted into the build pod. This is
+    // rendered to $TBZL_CRED_CONFIG and mounted into the build pod. This is
     // how a build authenticates a registry the binary knows nothing about — the
     // private-ECR mirror arm (`awsEcr`) in particular.
     //
     // This call is the whole reason the module ships. Without it NOTHING
     // referenced `credresolve::config`, so the linker dead-code-eliminated the
     // entire feature: the released binary contained no `awsEcr`, no
-    // `hostPatterns`, not even the `FASTVERK_CRED_CONFIG` string. Every layer
+    // `hostPatterns`, not even the `TBZL_CRED_CONFIG` string. Every layer
     // around it was live and correct — the CRD, CredentialSet/gnomon-ecr, five
     // ConfigSets, the rendered credentials.json, the mount, the env var, the
     // unscoped --credential_helper — and the helper still answered
@@ -258,9 +258,9 @@ mod tests {
             ),
         )
         .unwrap();
-        std::env::set_var("FASTVERK_CRED_CONFIG", &cfg);
+        std::env::set_var("TBZL_CRED_CONFIG", &cfg);
         let out = respond(r#"{"uri":"https://registry.example.test/v2/x/manifests/y"}"#);
-        std::env::remove_var("FASTVERK_CRED_CONFIG");
+        std::env::remove_var("TBZL_CRED_CONFIG");
         let _ = std::fs::remove_dir_all(&dir);
         assert!(
             out.contains("Basic s3cr3t"),
@@ -286,7 +286,7 @@ mod require_tests {
     use super::*;
 
     /// ⭐ THE DEFAULT IS UNCHANGED, AND THIS IS THE MOST IMPORTANT TEST IN THE FILE. With
-    /// `FASTVERK_CRED_REQUIRE` unset, an unconfigured host still degrades to anonymous with
+    /// `TBZL_CRED_REQUIRE` unset, an unconfigured host still degrades to anonymous with
     /// exit 0 — because most fetches in a Bazel build are to public hosts that need no
     /// credential, and a helper that errored on those would break every build immediately.
     #[test]
@@ -318,7 +318,7 @@ mod require_tests {
     // ─── The matching rule ───────────────────────────────────────────────────────
     //
     // ⛔⛔ THESE ARE THE TESTS WHOSE ABSENCE MADE THE FEATURE INERT. Before them, the
-    // positive path of `FASTVERK_CRED_REQUIRE` was reachable only through a `set_var` no
+    // positive path of `TBZL_CRED_REQUIRE` was reachable only through a `set_var` no
     // test performed, so the matching rule was never executed under test at all. Proven by
     // mutation: inverting `h == host` to `h != host` — "require every host EXCEPT this
     // one", the exact opposite of the documented behavior — passed the whole suite.
@@ -382,7 +382,7 @@ mod require_tests {
     /// `main` actually calls: the port is stripped, the host is lowercased, and a miss on an
     /// unlisted host stays `None`.
     ///
-    /// ⚠ Assertions are bundled into ONE test deliberately. `FASTVERK_CRED_REQUIRE` has a
+    /// ⚠ Assertions are bundled into ONE test deliberately. `TBZL_CRED_REQUIRE` has a
     /// single fixed name (unlike the per-test unique names `credresolve`'s tests use), and
     /// Rust runs tests as threads of one process — so two tests mutating it would race. Same
     /// reasoning, and same shape, as the DOCKER_CONFIG/PATH test in `credresolve::config`.

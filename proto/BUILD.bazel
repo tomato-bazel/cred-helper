@@ -10,7 +10,7 @@ whole job is to start fast, and into the closure of a module other repos consume
 ⭐ Same shape, and the same reason, as tomato-bazel/gate's //proto:prost_toolchain.
 
 ⚠ Registered NON-dev in MODULE.bazel, unlike gate's. See the note there — the
-short version is that there is no way to consume `fastverk_credresolve` without
+short version is that there is no way to consume `tbzl_credresolve` without
 building this Rust, so a dev-only registration would simply break consumers.
 """
 

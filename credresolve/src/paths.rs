@@ -1,4 +1,9 @@
-//! Where fastverk keeps its state, and the well-known paths it owns.
+//! Where the Tomato Bazel tools keep their state, and the well-known paths they own.
+//!
+//! The names match what the `tbzl` CLI, the `tbzld` daemon and the Mac app use
+//! (`fvkit::brand` in tomato-bazel/tbzl): the `tbzl` settings folder, the
+//! `tbzld.sock` socket and the `TBZL_` variable prefix. Change one side and the
+//! helper stops finding the registry the app wrote.
 //!
 //! Mirrors the `directories::ProjectDirs` convention used elsewhere in
 //! the workspace (`repos/rules_runpod/cli/src/config.rs`,
@@ -10,13 +15,19 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 
+/// The settings folder, and the prefix of Keychain item names.
+pub const NAME: &str = "tbzl";
+
+/// The daemon's socket file name.
+pub const DAEMON_SOCKET: &str = "tbzld.sock";
+
 fn project_dirs() -> Option<directories::ProjectDirs> {
-    directories::ProjectDirs::from("", "", "fastverk")
+    directories::ProjectDirs::from("", "", NAME)
 }
 
-/// Root config/state directory. Honors `$FASTVERK_CONFIG_DIR`.
+/// Root config/state directory. Honors `$TBZL_CONFIG_DIR`.
 pub fn config_dir() -> Result<PathBuf> {
-    if let Ok(v) = std::env::var("FASTVERK_CONFIG_DIR") {
+    if let Ok(v) = std::env::var("TBZL_CONFIG_DIR") {
         return Ok(PathBuf::from(v));
     }
     Ok(project_dirs()
@@ -33,25 +44,25 @@ pub fn ensure_config_dir() -> Result<PathBuf> {
 }
 
 /// The persisted connection registry (prost-encoded `ConnectionRegistry`).
-/// Read by both `fvd` and the standalone cred-helper fallback path.
+/// Read by both `tbzld` and the standalone cred-helper fallback path.
 pub fn registry_path() -> Result<PathBuf> {
     Ok(config_dir()?.join("connections.pb"))
 }
 
-/// Unix-domain socket `fvd` listens on. Honors `$FASTVERK_SOCKET`.
+/// Unix-domain socket `tbzld` listens on. Honors `$TBZL_SOCKET`.
 pub fn socket_path() -> Result<PathBuf> {
-    if let Ok(v) = std::env::var("FASTVERK_SOCKET") {
+    if let Ok(v) = std::env::var("TBZL_SOCKET") {
         return Ok(PathBuf::from(v));
     }
     if let Some(dirs) = project_dirs() {
         if let Some(rt) = dirs.runtime_dir() {
-            return Ok(rt.join("fvd.sock"));
+            return Ok(rt.join(DAEMON_SOCKET));
         }
     }
-    Ok(config_dir()?.join("fvd.sock"))
+    Ok(config_dir()?.join(DAEMON_SOCKET))
 }
 
-/// The user's `~/.bazelrc`, which fastverk co-owns via a managed region.
+/// The user's `~/.bazelrc`, which `tbzl` co-owns via a managed region.
 pub fn user_bazelrc() -> Result<PathBuf> {
     Ok(directories::BaseDirs::new()
         .context("no home directory")?

@@ -2,7 +2,7 @@
 //!
 //! Trades a CI-issued OIDC token for a short-lived fastverk token (RFC 8693
 //! token exchange against botnoc-web's `/oidc/token`), then exports it as the
-//! `FASTVERK_TOKEN_<HOST>` env var the cred-helper's per-host backend reads — so
+//! `TBZL_TOKEN_<HOST>` env var the cred-helper's per-host backend reads — so
 //! a consumer repo's bazel build authenticates to fastverk services **keylessly**
 //! (no stored secret, just `permissions: id-token: write`).
 //!
@@ -17,7 +17,7 @@
 //! steps:
 //!   - run: fastverk-oidc --endpoint https://id.fastverk.com/oidc/token \
 //!                        --target-host app.fastverk.com
-//!   # -> exports FASTVERK_TOKEN_APP_FASTVERK_COM to $GITHUB_ENV; later bazel
+//!   # -> exports TBZL_TOKEN_APP_FASTVERK_COM to $GITHUB_ENV; later bazel
 //!   #    fetches to app.fastverk.com get an Authorization: Bearer header.
 //! ```
 
@@ -35,7 +35,7 @@ struct Args {
     /// The `aud` to request on the CI OIDC token (must match the broker policy).
     audience: String,
     /// The fastverk service host the minted token authorizes; its
-    /// `FASTVERK_TOKEN_<HOST>` env var is what gets exported.
+    /// `TBZL_TOKEN_<HOST>` env var is what gets exported.
     env_name: String,
 }
 
@@ -52,7 +52,7 @@ fn usage() -> ! {
         "usage: fastverk-oidc --endpoint <url> --target-host <host> [--audience <aud>]\n\
          \n\
          --endpoint     the broker's /oidc/token URL\n\
-         --target-host  the fastverk host the token authorizes (-> FASTVERK_TOKEN_<HOST>)\n\
+         --target-host  the fastverk host the token authorizes (-> TBZL_TOKEN_<HOST>)\n\
          --env-name     override the exported env var name (default: derived from --target-host)\n\
          --audience     OIDC audience to request (default: fastverk)"
     );
@@ -164,14 +164,14 @@ fn urlencode(s: &str) -> String {
     out
 }
 
-/// `FASTVERK_TOKEN_<sanitized host>` — must match credresolve's
+/// `TBZL_TOKEN_<sanitized host>` — must match credresolve's
 /// `canonical_env_var` so the cred-helper's per-host backend picks it up.
 fn canonical_env_var(host: &str) -> String {
     let suffix: String = host
         .chars()
         .map(|ch| if ch.is_ascii_alphanumeric() { ch.to_ascii_uppercase() } else { '_' })
         .collect();
-    format!("FASTVERK_TOKEN_{suffix}")
+    format!("TBZL_TOKEN_{suffix}")
 }
 
 /// Extract a top-level string field from a JSON object.
@@ -189,8 +189,8 @@ mod tests {
 
     #[test]
     fn env_var_matches_credresolve() {
-        assert_eq!(canonical_env_var("app.fastverk.com"), "FASTVERK_TOKEN_APP_FASTVERK_COM");
-        assert_eq!(canonical_env_var("git.example.com"), "FASTVERK_TOKEN_GIT_EXAMPLE_COM");
+        assert_eq!(canonical_env_var("app.fastverk.com"), "TBZL_TOKEN_APP_FASTVERK_COM");
+        assert_eq!(canonical_env_var("git.example.com"), "TBZL_TOKEN_GIT_EXAMPLE_COM");
     }
 
     #[test]

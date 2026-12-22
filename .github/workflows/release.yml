@@ -1,6 +1,6 @@
 name: release
 
-# Build + publish the fastverk cred-helper as GitHub Release artifacts on THIS
+# Build + publish the cred-helper as GitHub Release artifacts on THIS
 # (public) repo, so consumers — CI on gitlab/github runners + local mac —
 # fetch them with NO auth. Native publish via the repo's own GITHUB_TOKEN (no
 # cross-repo token, no App, no PAT).

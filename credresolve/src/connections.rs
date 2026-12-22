@@ -4,7 +4,7 @@
 //! Persisted as a prost-encoded [`ConnectionRegistry`] at
 //! [`crate::paths::registry_path`]. Secrets are never stored here — only
 //! a keychain reference. [`resolve`] is the read path the cred-helper
-//! (and `fvd`'s `GetCredentials`) use to turn a request URI into a
+//! (and `tbzld`'s `GetCredentials`) use to turn a request URI into a
 //! header + value.
 
 use anyhow::{bail, Context, Result};
@@ -109,7 +109,7 @@ pub fn resolve(req_uri: &str) -> Result<Option<ResolvedCred>> {
         return Ok(None);
     }
     // Refreshable per-host fallback, checked FIRST because it is the only source
-    // that survives a long build: `FASTVERK_TOKEN_FILE_<HOST>` points at a file
+    // that survives a long build: `TBZL_TOKEN_FILE_<HOST>` points at a file
     // whose contents a producer (e.g. the build-runner's token-refresh loop)
     // rewrites in place. We read it fresh on every invocation and tell Bazel to
     // re-invoke us before the token's TTL, so a build longer than the token
@@ -150,7 +150,7 @@ pub fn resolve(req_uri: &str) -> Result<Option<ResolvedCred>> {
     }
     // Generic per-host fallback: for any host without a matching connection
     // (or whose connection has no stored secret), emit `Authorization: Bearer`
-    // when `FASTVERK_TOKEN_<HOST>` is set. Lets a consumer authenticate an
+    // when `TBZL_TOKEN_<HOST>` is set. Lets a consumer authenticate an
     // arbitrary host (e.g. a self-hosted GitLab) with one env var — no
     // registry entry, and nothing host-specific baked into this tool.
     if let Some(secret) = host_env_token(host) {
@@ -164,13 +164,13 @@ pub fn resolve(req_uri: &str) -> Result<Option<ResolvedCred>> {
     Ok(None)
 }
 
-/// The refreshable per-host token file (`FASTVERK_TOKEN_FILE_<sanitized host>`),
+/// The refreshable per-host token file (`TBZL_TOKEN_FILE_<sanitized host>`),
 /// read fresh and trimmed. The env var holds the FILE PATH, not the secret, so a
 /// producer can rewrite the file's contents without the reader's environment
 /// (frozen at process start) ever going stale. Empty path, missing/unreadable
 /// file, or empty contents all yield `None` (degrade to the next source).
 fn host_file_token(host: &str) -> Option<String> {
-    let path = std::env::var(canonical_env_var(host).replace("FASTVERK_TOKEN_", "FASTVERK_TOKEN_FILE_"))
+    let path = std::env::var(token_file_env_var(host))
         .ok()
         .filter(|p| !p.is_empty())?;
     std::fs::read_to_string(&path)
@@ -180,11 +180,11 @@ fn host_file_token(host: &str) -> Option<String> {
 }
 
 /// How long a file-sourced token is advertised as valid (seconds), overridable
-/// via `FASTVERK_TOKEN_FILE_TTL_SECS`. Kept SHORT (default 600s) so Bazel
+/// via `TBZL_TOKEN_FILE_TTL_SECS`. Kept SHORT (default 600s) so Bazel
 /// re-reads the file well within a real token's lifetime; the producer refresh
 /// loop only needs to rewrite the file faster than the *real* token expires.
 fn file_token_ttl_secs() -> u64 {
-    std::env::var("FASTVERK_TOKEN_FILE_TTL_SECS")
+    std::env::var("TBZL_TOKEN_FILE_TTL_SECS")
         .ok()
         .and_then(|v| v.parse().ok())
         .filter(|&s| s > 0)
@@ -222,8 +222,8 @@ fn rfc3339_utc(secs: u64) -> String {
     format!("{year:04}-{m:02}-{d:02}T{hh:02}:{mm:02}:{ss:02}Z")
 }
 
-/// The generic per-host env var (`FASTVERK_TOKEN_<sanitized host>`), if set
-/// and non-empty. E.g. `git.example.com` -> `FASTVERK_TOKEN_GIT_EXAMPLE_COM`.
+/// The generic per-host env var (`TBZL_TOKEN_<sanitized host>`), if set
+/// and non-empty. E.g. `git.example.com` -> `TBZL_TOKEN_GIT_EXAMPLE_COM`.
 fn host_env_token(host: &str) -> Option<String> {
     std::env::var(canonical_env_var(host))
         .ok()
@@ -376,7 +376,7 @@ pub fn preset(provider: &str, host: &str, client_id: &str) -> Result<Connection>
     // branch deliberately rather than inherit it.
     let account = "oauth";
     c.secret_refs = vec![
-        secretstore::keychain_ref(format!("fastverk.{id}"), account),
+        secretstore::keychain_ref(format!("{}.{id}", crate::paths::NAME), account),
         secretstore::env_ref(canonical_env_var(&id), env_aliases(provider)),
     ];
     c.id = id;
@@ -384,11 +384,33 @@ pub fn preset(provider: &str, host: &str, client_id: &str) -> Result<Connection>
 }
 
 /// Canonical env var for a connection id: id "github" ->
-/// "FASTVERK_TOKEN_GITHUB", "gitlab.example.com" ->
-/// "FASTVERK_TOKEN_GITLAB_EXAMPLE_COM" (non-alphanumerics become `_`).
+/// "TBZL_TOKEN_GITHUB", "gitlab.example.com" ->
+/// "TBZL_TOKEN_GITLAB_EXAMPLE_COM" (non-alphanumerics become `_`).
 fn canonical_env_var(id: &str) -> String {
-    let suffix: String = id
-        .chars()
+    format!("{TOKEN_ENV_PREFIX}{}", env_suffix(id))
+}
+
+/// The variable naming the refreshable token FILE for a host:
+/// "rbe.tbzl.dev" -> "TBZL_TOKEN_FILE_RBE_TBZL_DEV".
+///
+/// ⚠ A WRITER DERIVES THIS NAME TOO, with no schema between the two processes:
+/// `tomato-bazel/setup-tbzl` (`src/hostkey.rs`) and the build operator export it,
+/// and a name that differs by one byte is a variable nobody reads, which this
+/// helper reports as an anonymous fetch. Change the prefix here and there together.
+fn token_file_env_var(host: &str) -> String {
+    format!("{TOKEN_FILE_ENV_PREFIX}{}", env_suffix(host))
+}
+
+/// Prefix of the per-connection and per-host token variables.
+const TOKEN_ENV_PREFIX: &str = "TBZL_TOKEN_";
+
+/// Prefix of the per-host token FILE variables.
+const TOKEN_FILE_ENV_PREFIX: &str = "TBZL_TOKEN_FILE_";
+
+/// A connection id or host as a variable-name suffix: uppercased, every
+/// non-alphanumeric byte replaced with `_`.
+fn env_suffix(id: &str) -> String {
+    id.chars()
         .map(|ch| {
             if ch.is_ascii_alphanumeric() {
                 ch.to_ascii_uppercase()
@@ -396,12 +418,11 @@ fn canonical_env_var(id: &str) -> String {
                 '_'
             }
         })
-        .collect();
-    format!("FASTVERK_TOKEN_{suffix}")
+        .collect()
 }
 
 /// Standard ecosystem env var aliases for a provider, tried after the
-/// canonical `FASTVERK_TOKEN_<id>` var (first non-empty wins). These are the
+/// canonical `TBZL_TOKEN_<id>` var (first non-empty wins). These are the
 /// widely-used names only — nothing org- or instance-specific (a self-hosted
 /// instance authenticates via the canonical/host env var or a connection).
 fn env_aliases(provider: &str) -> Vec<String> {
@@ -459,7 +480,7 @@ mod tests {
         // GitHub Enterprise instance: distinct id, host-derived endpoints.
         let ghe = preset("github", "github.acme.com", "ent").unwrap();
         assert_eq!(ghe.id, "github.acme.com");
-        assert_eq!(keychain_of(&ghe), ("fastverk.github.acme.com", "oauth"));
+        assert_eq!(keychain_of(&ghe), ("tbzl.github.acme.com", "oauth"));
         assert!(ghe.host_patterns.iter().any(|h| h == "github.acme.com"));
         assert_eq!(
             ghe.oauth.as_ref().unwrap().device_auth_url,
@@ -480,10 +501,10 @@ mod tests {
     /// hermetically (no secret reads).
     #[test]
     fn env_refs_and_default_registry() {
-        assert_eq!(canonical_env_var("github"), "FASTVERK_TOKEN_GITHUB");
+        assert_eq!(canonical_env_var("github"), "TBZL_TOKEN_GITHUB");
         assert_eq!(
             canonical_env_var("gitlab.example.com"),
-            "FASTVERK_TOKEN_GITLAB_EXAMPLE_COM"
+            "TBZL_TOKEN_GITLAB_EXAMPLE_COM"
         );
 
         // GitHub preset carries the canonical var + ecosystem aliases.
@@ -496,7 +517,7 @@ mod tests {
                 _ => None,
             })
             .expect("an env secret ref");
-        assert_eq!(env.name, "FASTVERK_TOKEN_GITHUB");
+        assert_eq!(env.name, "TBZL_TOKEN_GITHUB");
         assert!(env.aliases.iter().any(|a| a == "GITHUB_TOKEN"));
         assert!(env.aliases.iter().any(|a| a == "GH_TOKEN"));
 
@@ -513,15 +534,15 @@ mod tests {
     }
 
     /// The generic per-host fallback: an arbitrary host (e.g. a self-hosted
-    /// GitLab not in the default registry) is auth-able via FASTVERK_TOKEN_<HOST>
+    /// GitLab not in the default registry) is auth-able via TBZL_TOKEN_<HOST>
     /// with NO host-specific code. Pure env, hermetic.
     #[test]
     fn host_env_fallback() {
         assert_eq!(
             canonical_env_var("git.example.com"),
-            "FASTVERK_TOKEN_GIT_EXAMPLE_COM"
+            "TBZL_TOKEN_GIT_EXAMPLE_COM"
         );
-        let var = "FASTVERK_TOKEN_GIT_EXAMPLE_COM";
+        let var = "TBZL_TOKEN_GIT_EXAMPLE_COM";
         std::env::remove_var(var);
         assert_eq!(super::host_env_token("git.example.com"), None);
         std::env::set_var(var, "tok");
@@ -546,7 +567,7 @@ mod tests {
         use std::io::Write;
         // Unique path so the test doesn't collide with a real registry or another run.
         let path = std::env::temp_dir().join(format!("credresolve-filetok-{}", std::process::id()));
-        let var = "FASTVERK_TOKEN_FILE_RBE_EXAMPLE_COM";
+        let var = "TBZL_TOKEN_FILE_RBE_EXAMPLE_COM";
         std::env::remove_var(var);
 
         // No env var -> None.
@@ -581,10 +602,10 @@ mod tests {
     /// comes from an env ref (hermetic — no keychain), persist it to a scratch
     /// config dir, and point `resolve` at it.
     fn with_gitlab_registry(dir: &std::path::Path, host: &str, env_var: &str) {
-        std::env::set_var("FASTVERK_CONFIG_DIR", dir);
+        std::env::set_var("TBZL_CONFIG_DIR", dir);
         // Force the direct (no-daemon) keychain path so a developer's running
-        // fvd can't interfere; the connection resolves from env anyway.
-        std::env::set_var("FASTVERK_NO_DAEMON", "1");
+        // a daemon can't interfere; the connection resolves from env anyway.
+        std::env::set_var("TBZL_NO_DAEMON", "1");
         let mut c = preset("gitlab", host, "x").unwrap();
         // Replace the secret refs with a single env ref so the test never
         // touches the keychain.
@@ -603,7 +624,7 @@ mod tests {
             std::env::temp_dir().join(format!("fv-resolve-warn-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let host = "gitlab.warntest.example";
-        let env_var = "FASTVERK_TOKEN_GITLAB_WARNTEST_EXAMPLE";
+        let env_var = "TBZL_TOKEN_GITLAB_WARNTEST_EXAMPLE";
         with_gitlab_registry(&dir, host, env_var);
         // 64-hex => OAuth-shaped => not registry-capable.
         std::env::set_var(env_var, "a".repeat(64));
@@ -619,8 +640,8 @@ mod tests {
         assert!(super::resolve(&api).unwrap().unwrap().warning.is_none());
 
         std::env::remove_var(env_var);
-        std::env::remove_var("FASTVERK_CONFIG_DIR");
-        std::env::remove_var("FASTVERK_NO_DAEMON");
+        std::env::remove_var("TBZL_CONFIG_DIR");
+        std::env::remove_var("TBZL_NO_DAEMON");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -632,7 +653,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("fv-resolve-pat-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let host = "gitlab.pattest.example";
-        let env_var = "FASTVERK_TOKEN_GITLAB_PATTEST_EXAMPLE";
+        let env_var = "TBZL_TOKEN_GITLAB_PATTEST_EXAMPLE";
         with_gitlab_registry(&dir, host, env_var);
         std::env::set_var(env_var, "glpat-EXAMPLEEXAMPLEEXAMPLE");
 
@@ -642,8 +663,8 @@ mod tests {
         assert!(cred.value.starts_with("Bearer glpat-"));
 
         std::env::remove_var(env_var);
-        std::env::remove_var("FASTVERK_CONFIG_DIR");
-        std::env::remove_var("FASTVERK_NO_DAEMON");
+        std::env::remove_var("TBZL_CONFIG_DIR");
+        std::env::remove_var("TBZL_NO_DAEMON");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

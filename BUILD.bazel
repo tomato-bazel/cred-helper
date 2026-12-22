@@ -24,9 +24,11 @@ sh_test(
     args = [
         "$(rootpath :.bazelrc)",
         "$(rootpath :.github/workflows/release.yml)",
+        "$(rootpath :.github/workflows/ci.yml)",
     ],
     data = [
         ":.bazelrc",
+        ":.github/workflows/ci.yml",
         ":.github/workflows/release.yml",
     ],
 )

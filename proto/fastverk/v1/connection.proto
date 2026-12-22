@@ -1,16 +1,16 @@
 syntax = "proto3";
 
-// fastverk connection registry — the host->auth table the credential
+// Tomato Bazel connection registry — the host->auth table the credential
 // helper consults and the GUI manages.
 //
 // A "connection" maps one or more hosts to an HTTP header carrying a
 // secret. The secret itself NEVER lives in this message (or the
 // persisted registry): only a reference to the OS keychain item that
-// holds the current access token. `fvd` owns the token lifecycle
+// holds the current access token. `tbzld` owns the token lifecycle
 // (OAuth refresh); the credential helper only reads the live token.
 //
 // Persisted (prost-encoded) at <config_dir>/connections.pb and read by
-// both `fvd` and the standalone `cred_helper` (keychain-fallback path
+// both `tbzld` and the standalone `cred_helper` (keychain-fallback path
 // when the daemon is down).
 
 package fastverk.v1;
@@ -34,7 +34,7 @@ message SecretRef {
   // Exactly one store locates the secret. The cheap, dependency-free
   // backends (keychain, env, file) resolve inline in the cred-helper hot
   // path; network/SDK backends (Vault, AWS) are added here later as
-  // variants 4..6 and resolve through fvd.
+  // variants 4..6 and resolve through tbzld.
   oneof store {
     // OS keychain / Secret Service / Credential Manager item.
     KeychainRef keychain = 1;
@@ -58,7 +58,7 @@ message KeychainRef {
 // `aliases` wins, so the canonical name is preferred but legacy/ecosystem
 // names still resolve.
 message EnvRef {
-  // Canonical variable name, e.g. "FASTVERK_TOKEN_GITHUB".
+  // Canonical variable name, e.g. "TBZL_TOKEN_GITHUB".
   string name = 1;
   // Accepted alternates, e.g. "GITHUB_TOKEN", "GH_TOKEN".
   repeated string aliases = 2;

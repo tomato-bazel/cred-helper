@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "fastverk universal Bazel credential helper binary — resolves auth headers via credresolve (keychain/env/file)."
+description = "The Tomato Bazel universal Bazel credential helper binary — resolves auth headers via credresolve (keychain/env/file)."
 
 [[bin]]
 name = "fastverk-cred-helper"

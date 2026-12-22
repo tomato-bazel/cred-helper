@@ -1,0 +1,48 @@
+name: ci
+
+# The pull request check: `bazel test //...` on the host this repo releases
+# from. release.yml builds and publishes on every push to main and runs no
+# tests, so until this workflow existed nothing ran the tests before a merge
+# became a release that consumers pin.
+#
+# Same runner, Bazel setup and disk cache as release.yml, so a pull request
+# starts from the cache the last release on main wrote.
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: bazel test //... (macos-14)
+    runs-on: macos-14
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: bazel-contrib/setup-bazel@0.13.0
+        with:
+          bazelisk-cache: true
+          disk-cache: true
+
+      # No secrets in this job. The tests need none, and
+      # //:no_secret_in_argv_test guards this file as it does release.yml.
+      - name: Test
+        run: bazel test //... --keep_going
+
+      # The release cross-compiles the Linux binaries from this same runner.
+      # Build one of each here so a change that breaks that build fails on the
+      # pull request, not in the release run after the merge.
+      - name: Cross-compile the Linux release targets
+        run: |
+          bazel build --platforms=//tools/oci:linux_amd64 \
+            //cred-helper:cred_helper //cred-helper:cred_helper_layer //oidc:fastverk-oidc
+          bazel build --platforms=//tools/oci:linux_arm64 \
+            //cred-helper:cred_helper //oidc:fastverk-oidc
