@@ -12,7 +12,7 @@
 //! inline and are the only ones the Bazel cred-helper hot path needs
 //! ([`Resolver::standard`]). Network/SDK backends (HashiCorp Vault, AWS
 //! Secrets Manager / SSM Parameter Store) slot in later as more
-//! `SecretStore` impls and resolve through `fvd`, which already owns the
+//! `SecretStore` impls and resolve through `tbzld`, which already owns the
 //! network stack and token-refresh loop.
 //!
 //! Resolution is best-effort: a backend error is treated as a miss and the
@@ -166,7 +166,7 @@ pub struct Resolver {
 
 impl Resolver {
     /// The standard, dependency-free backend set used by both the
-    /// cred-helper hot path and `fvd` today: keychain, then env, then file.
+    /// cred-helper hot path and `tbzld` today: keychain, then env, then file.
     #[must_use]
     pub fn standard() -> Self {
         Self {
@@ -178,7 +178,7 @@ impl Resolver {
         }
     }
 
-    /// Build a resolver from an explicit backend list (tests, or `fvd`'s
+    /// Build a resolver from an explicit backend list (tests, or `tbzld`'s
     /// later full set including network backends).
     #[must_use]
     pub fn with(backends: Vec<Box<dyn SecretStore>>) -> Self {
@@ -270,8 +270,8 @@ mod tests {
     /// ambient CI env can't interfere; values are placeholders.
     #[test]
     fn env_prefers_canonical_then_aliases() {
-        let canon = "FASTVERK_TEST_CANON";
-        let alias = "FASTVERK_TEST_ALIAS";
+        let canon = "TBZL_TEST_CANON";
+        let alias = "TBZL_TEST_ALIAS";
         for k in [canon, alias] {
             std::env::remove_var(k);
         }
@@ -302,7 +302,7 @@ mod tests {
         let path = dir.join("token");
         let _ = std::fs::remove_file(&path);
         let refs = vec![
-            env_ref("FASTVERK_TEST_UNSET_XYZ", vec![]),
+            env_ref("TBZL_TEST_UNSET_XYZ", vec![]),
             file_ref(path.to_string_lossy().to_string(), ""),
         ];
         // env + file backends only (no keychain touch in tests).

@@ -1,4 +1,4 @@
-# fastverk_credresolve — the fastverk credential-resolution core + the
+# tbzl_credresolve — the Tomato Bazel credential-resolution core + the
 # standalone universal Bazel credential helper.
 #
 # Built with @rules_rust + crate_universe over the cargo workspace (the same
@@ -7,7 +7,7 @@
 # x86-64 ELF even when built on a mac. All deps are public (BCR + crates.io),
 # so the build needs no credentials.
 module(
-    name = "fastverk_credresolve",
+    name = "tbzl_credresolve",
     version = "0.1.0",
 )
 
@@ -26,7 +26,7 @@ bazel_dep(name = "rules_pkg", version = "1.0.1")
 # dev_dependency: the //:no_secret_in_argv_test build-config guard is the ONLY
 # thing that needs sh_test, and it never runs in a consumer. A non-dev
 # bazel_dep here would push rules_shell into the module graph of everyone who
-# depends on fastverk_credresolve, for a test they cannot run.
+# depends on tbzl_credresolve, for a test they cannot run.
 bazel_dep(name = "rules_shell", version = "0.6.1", dev_dependency = True)
 
 # Hermetic CC via zig cc — provides the linux sysroots so a rust_binary built
@@ -85,7 +85,7 @@ use_repo(crate, "crates")
 # difference is deliberate. gate's registration is dev-scoped because a consumer
 # might want only its .rq gates and never build Rust at all — imposing a
 # toolchain on them is the leakage gate exists to flag. Here there is no such
-# consumer: `fastverk_credresolve` IS the Rust, so a dev-only registration would
+# consumer: `tbzl_credresolve` IS the Rust, so a dev-only registration would
 # simply fail every consumer's build with "no matching toolchain".
 #
 # ⭐ This is safe against shadowing a consumer's own prost toolchain: the ROOT

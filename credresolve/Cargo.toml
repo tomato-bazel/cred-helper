@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "fastverk credential resolution: the connection-registry schema, the read/resolve path, and pluggable secret backends (keychain/env/file)."
+description = "Tomato Bazel credential resolution: the connection-registry schema, the read/resolve path, and pluggable secret backends (keychain/env/file)."
 
 [lib]
 name = "credresolve"

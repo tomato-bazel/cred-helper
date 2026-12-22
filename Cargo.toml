@@ -1,7 +1,7 @@
-# fastverk/cred-helper — the standalone universal Bazel credential helper +
+# tomato-bazel/cred-helper — the standalone universal Bazel credential helper +
 # its reusable `credresolve` core. Built with @rules_rust + crate_universe
 # (from this cargo workspace); published as prebuilt release artifacts and as
-# the `fastverk_credresolve` Bazel module.
+# the `tbzl_credresolve` Bazel module.
 [workspace]
 members = ["credresolve", "cred-helper", "oidc"]
 resolver = "2"
@@ -10,7 +10,7 @@ resolver = "2"
 edition = "2021"
 rust-version = "1.95.0"
 license = "MIT"
-repository = "https://github.com/fastverk/cred-helper"
+repository = "https://github.com/tomato-bazel/cred-helper"
 
 [workspace.dependencies]
 anyhow = "1.0"

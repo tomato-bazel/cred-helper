@@ -1,4 +1,11 @@
-//! Client for the fastverk daemon (`fvd`) — the Keychain-prompt-once path.
+//! Client for the daemon (`tbzld`) — the Keychain-prompt-once path.
+//!
+//! ⚠ NO DAEMON SERVES THIS PROTOCOL TODAY. `tbzld` (tomato-bazel/tbzl) listens on
+//! the socket this client dials, but it speaks gRPC there, not the framing
+//! below. A request from here fails to decode, counts as "daemon unavailable",
+//! and [`crate::credstore`] falls back to a direct Keychain read, which is the
+//! behavior the fallback was written for. What follows is the design this
+//! client implements, kept for the day a daemon answers it.
 //!
 //! Why this exists: on macOS the login Keychain re-prompts for a password
 //! whenever the *reading binary* is not in the stored item's access-control
@@ -7,18 +14,18 @@
 //! item's ACL and macOS re-prompts on *every* Bazel fetch — a terrible
 //! experience.
 //!
-//! The fix is to route Keychain reads through the long-lived `fvd` daemon.
-//! `fvd` is launched once (e.g. by the menu-bar app / a LaunchAgent), unlocks
+//! The fix is to route Keychain reads through the long-lived `tbzld` daemon.
+//! `tbzld` is launched once (e.g. by the menu-bar app / a LaunchAgent), unlocks
 //! the item once on first read (one prompt for the whole login session), and
 //! thereafter answers cred-helper read requests over the Unix-domain socket
-//! at `$FASTVERK_SOCKET` without touching the Keychain UI again. The
+//! at `$TBZL_SOCKET` without touching the Keychain UI again. The
 //! cred-helper, when the daemon is reachable, never opens a Keychain entry
 //! itself, so its short-lived, ever-changing binary identity is irrelevant.
 //!
-//! Persistent trust for `fvd` itself: `fvd` should add ITS OWN binary to the
+//! Persistent trust for `tbzld` itself: `tbzld` should add ITS OWN binary to the
 //! stored item's `SecAccess` ACL using a **designated requirement** keyed on
 //! the signing identity (a code-signing-identity-based trusted application),
-//! not the on-disk path or cdhash. A re-signed or upgraded `fvd` from the same
+//! not the on-disk path or cdhash. A re-signed or upgraded `tbzld` from the same
 //! identity then stays trusted, so the one prompt survives upgrades. fvkit
 //! owns that write (it owns `connect` and the Keychain item's creation); this
 //! crate owns the read protocol.
@@ -28,7 +35,7 @@
 //! [`DaemonResponse`]. One request/response per connection. Everything here
 //! is best-effort: any socket/decoding/daemon error is treated as "daemon
 //! unavailable" so [`crate::credstore`] falls back to a direct read and the
-//! build never fails because `fvd` is down.
+//! build never fails because `tbzld` is down.
 
 #[cfg(unix)]
 use std::io::{Read, Write};
@@ -48,12 +55,12 @@ use crate::proto::{
 };
 
 /// Connect timeout / read timeout for the daemon round-trip. The cred-helper
-/// is on Bazel's per-host hot path, so we never block long: if `fvd` doesn't
+/// is on Bazel's per-host hot path, so we never block long: if `tbzld` doesn't
 /// answer promptly we fall back to the direct Keychain read.
 #[cfg(unix)]
 const DAEMON_TIMEOUT: Duration = Duration::from_millis(750);
 
-/// Ask `fvd` to read a keychain item by `(service, account)`.
+/// Ask `tbzld` to read a keychain item by `(service, account)`.
 ///
 /// Returns:
 /// * `Some(Ok(Some(secret)))` — daemon answered, item found;
@@ -83,7 +90,7 @@ pub fn get_secret(service: &str, account: &str) -> Option<anyhow::Result<Option<
         }) => Some(Ok(g.found.then_some(g.secret))),
         Ok(DaemonResponse {
             response: Some(daemon_response::Response::Error(e)),
-        }) => Some(Err(anyhow::anyhow!("fvd: {}", e.message))),
+        }) => Some(Err(anyhow::anyhow!("tbzld: {}", e.message))),
         // Empty/unknown response, or any transport/decode failure: treat the
         // daemon as unavailable so the caller falls back.
         _ => None,
@@ -115,14 +122,14 @@ fn round_trip(sock: &std::path::Path, req: &DaemonRequest) -> anyhow::Result<Dae
     stream.read_exact(&mut len_buf)?;
     let resp_len = u32::from_be_bytes(len_buf) as usize;
     // Bound the reply so a misbehaving peer can't make us allocate unbounded.
-    anyhow::ensure!(resp_len <= 1 << 20, "fvd response too large");
+    anyhow::ensure!(resp_len <= 1 << 20, "tbzld response too large");
     let mut buf = vec![0u8; resp_len];
     stream.read_exact(&mut buf)?;
     Ok(DaemonResponse::decode(buf.as_slice())?)
 }
 
 /// Encode a [`DaemonRequest`]/[`DaemonResponse`] with the 4-byte length
-/// prefix the wire protocol uses. Exposed so an `fvd` implementation (and the
+/// prefix the wire protocol uses. Exposed so an `tbzld` implementation (and the
 /// round-trip test) frames replies identically without duplicating the format.
 #[cfg(unix)]
 #[must_use]
@@ -144,7 +151,7 @@ mod tests {
     use std::io::{Read, Write};
     use std::os::unix::net::UnixListener;
 
-    /// A throwaway `fvd` stand-in: accept one connection, read the framed
+    /// A throwaway `tbzld` stand-in: accept one connection, read the framed
     /// request, and reply with a framed [`GetSecretResponse`] echoing the
     /// requested account so the test can assert the round-trip end to end.
     fn spawn_stub(path: std::path::PathBuf, found: bool, secret: &'static str) {
@@ -176,9 +183,9 @@ mod tests {
 
     #[test]
     fn round_trip_via_socket() {
-        let dir = std::env::temp_dir().join(format!("fvd-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tbzld-test-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
-        let sock = dir.join("fvd.sock");
+        let sock = dir.join("tbzld.sock");
         let _ = std::fs::remove_file(&sock);
         spawn_stub(sock.clone(), true, "s3cr3t");
         // Give the listener a moment to bind.
@@ -187,7 +194,7 @@ mod tests {
         let req = DaemonRequest {
             request: Some(daemon_request::Request::GetSecret(
                 crate::proto::GetSecretRequest {
-                    service: "fastverk.gitlab".into(),
+                    service: "tbzl.gitlab".into(),
                     account: "pat".into(),
                 },
             )),
@@ -206,15 +213,15 @@ mod tests {
     #[test]
     fn missing_socket_falls_back() {
         // Point at a socket that doesn't exist -> None (caller falls back).
-        let prev = std::env::var("FASTVERK_SOCKET").ok();
+        let prev = std::env::var("TBZL_SOCKET").ok();
         std::env::set_var(
-            "FASTVERK_SOCKET",
-            std::env::temp_dir().join("fvd-does-not-exist.sock"),
+            "TBZL_SOCKET",
+            std::env::temp_dir().join("tbzld-does-not-exist.sock"),
         );
-        assert!(get_secret("fastverk.gitlab", "pat").is_none());
+        assert!(get_secret("tbzl.gitlab", "pat").is_none());
         match prev {
-            Some(v) => std::env::set_var("FASTVERK_SOCKET", v),
-            None => std::env::remove_var("FASTVERK_SOCKET"),
+            Some(v) => std::env::set_var("TBZL_SOCKET", v),
+            None => std::env::remove_var("TBZL_SOCKET"),
         }
     }
 }

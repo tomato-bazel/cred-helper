@@ -22,12 +22,13 @@ use serde_json::Value;
 
 use crate::connections::{host_matches, ResolvedCred};
 
-/// Where the rendered arms live: `$FASTVERK_CRED_CONFIG`, else
+/// Where the rendered arms live: `$TBZL_CRED_CONFIG`, else
 /// `<config_dir>/credentials.json`. The build-runner points the env at the
-/// ConfigSet mount (`/etc/fastverk/config/credentials.json`); locally it falls
-/// back to the fastverk config dir (usually absent → no config arms).
+/// ConfigSet mount (`/etc/fastverk/config/credentials.json`, a path the build
+/// operator owns); locally it falls back to the `tbzl` settings folder (usually
+/// absent → no config arms).
 fn config_path() -> Option<std::path::PathBuf> {
-    if let Ok(p) = std::env::var("FASTVERK_CRED_CONFIG") {
+    if let Ok(p) = std::env::var("TBZL_CRED_CONFIG") {
         return (!p.is_empty()).then(|| std::path::PathBuf::from(p));
     }
     crate::paths::config_dir()
@@ -107,7 +108,7 @@ fn resolve_secret(secret: &Value, host: &str) -> Option<String> {
     }
 }
 
-/// `{"name":"FASTVERK_TOKEN_…","aliases":["GITLAB_TOKEN"]}` — first non-empty of
+/// `{"name":"TBZL_TOKEN_…","aliases":["GITLAB_TOKEN"]}` — first non-empty of
 /// `name` then each alias wins.
 fn resolve_env(env: &Value) -> Option<String> {
     let name = env.get("name").and_then(Value::as_str)?;
@@ -179,7 +180,7 @@ mod ecr {
         } else {
             region
         };
-        let cache = std::env::temp_dir().join(format!("fastverk-ecr-{region}.token"));
+        let cache = std::env::temp_dir().join(format!("tbzl-ecr-{region}.token"));
         if let Some(tok) = fresh_cache(&cache) {
             return Some(tok);
         }
@@ -366,7 +367,7 @@ mod tests {
         // Unique region so the cache file can't collide with a real ECR cache or
         // another test.
         let region = "test-region-1";
-        let cache = std::env::temp_dir().join(format!("fastverk-ecr-{region}.token"));
+        let cache = std::env::temp_dir().join(format!("tbzl-ecr-{region}.token"));
         std::fs::write(&cache, "QVdTOnBhc3N3b3Jk").unwrap(); // base64("AWS:password")
         let cfg = format!(
             r#"{{ "arms": [

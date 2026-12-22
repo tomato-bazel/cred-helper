@@ -8,6 +8,16 @@ nothing in it may become one. The review was triggered by a live BuildBuddy API
 key leaking into a public repo on 2026-08-04; reproducing a credential here
 would be the same mistake with a shorter path.
 
+> ### Names — updated 2026-12-22
+>
+> The names this document discusses moved to Tomato Bazel after it was written:
+> the variables are `TBZL_*` (were `FASTVERK_*`), the settings folder is `tbzl`
+> (was `fastverk`), the daemon is `tbzld` on `tbzld.sock` (was `fvd`), and the
+> Bazel module is `tbzl_credresolve`. The variable and module names below were
+> updated in place so they can be searched for; a sentence about the state at
+> `a920bfb` describes the code under its old name. `fastverk-oidc`, the
+> `fastverk.v1` proto package and the fastverk hosts are unchanged.
+
 > ### Status — updated 2026-08-05
 >
 > Four of the eight sequenced steps have shipped. ⭐ **A review whose plan is
@@ -18,13 +28,13 @@ would be the same mistake with a shorter path.
 > | | Step | State |
 > |---|---|---|
 > | 0 | Remove BuildBuddy as this repo's remote cache | ✅ **#8** — key can be deleted, not rotated |
-> | 1 | Fail-open: make a miss loud | ⚠ **#9 + #10 — PARTIAL.** `FASTVERK_CRED_REQUIRE` ships [§2.3](#23--the-fix-claimed-vs-unclaimed) rule 4 only. Rules 1–3 (claims from the registry / config arms / env) are **not** implemented. |
+> | 1 | Fail-open: make a miss loud | ⚠ **#9 + #10 — PARTIAL.** `TBZL_CRED_REQUIRE` ships [§2.3](#23--the-fix-claimed-vs-unclaimed) rule 4 only. Rules 1–3 (claims from the registry / config arms / env) are **not** implemented. |
 > | 2 | `linux-arm64`, `fastverk-oidc`, `doctor` | ⚠ **#11 — PARTIAL.** Both artifacts publish. `cred-helper doctor` ([§2.4](#24--but-claims-alone-would-not-have-caught-the-9797-incident)) is **not** built. |
 > | 3 | Precedence: arms above presets | ❌ open — [F-3](#f-3--config-arms-can-never-override-a-built-in-preset) |
 > | 4 | Bazelify codegen, delete `build.rs` | ✅ **#12** — tonic-free toolchain; +1456 bytes (+0.1%) |
 > | 5–8 | `rules_aip`, the `SecretStore` service, client-credentials source, the hub | ❌ open |
 >
-> ⛔ **The top recommendation is still only half-done.** `FASTVERK_CRED_REQUIRE`
+> ⛔ **The top recommendation is still only half-done.** `TBZL_CRED_REQUIRE`
 > makes a miss loud for hosts a caller explicitly lists. It does **not** make a
 > miss loud for a host the registry or a config arm already claims, and it does
 > not catch the 97/97 shape (a token present under a name nobody asks for),
@@ -83,7 +93,7 @@ actually tried, which is **not** the order the module docs describe (see
                 │        keeps IPv6 brackets            uri.rs:8
                 │        └─ "" ⇒ None
                 │
-                ├─(c) FASTVERK_TOKEN_FILE_<HOST>   ⭐ tried FIRST because it is
+                ├─(c) TBZL_TOKEN_FILE_<HOST>   ⭐ tried FIRST because it is
                 │        the only REFRESHABLE source.  connections.rs:154
                 │        env holds a PATH; file is re-read every invocation;
                 │        response carries `expires` (now + 600s) so Bazel
@@ -100,12 +110,12 @@ actually tried, which is **not** the order the module docs describe (see
                 │        keychain → env → file, first non-empty wins
                 │        └─ hit ⇒ <conn.header>: <conn.value_prefix><secret>
                 │
-                ├─(g) FASTVERK_TOKEN_<HOST>  generic per-host env  :209
+                ├─(g) TBZL_TOKEN_<HOST>  generic per-host env  :209
                 │        └─ hit ⇒ Authorization: Bearer <value>
                 ▼
   ┌─────────────────────────────────────────────────────────────────────┐
   │ credresolve::config::resolve_host(host)              config.rs:44   │
-  │   $FASTVERK_CRED_CONFIG → JSON "arms"                               │
+  │   $TBZL_CRED_CONFIG → JSON "arms"                               │
   │   hostPatterns[] + header + valuePrefix + secret{env|file|awsEcr}   │
   └─────────────────────────────────────────────────────────────────────┘
                 │
@@ -120,8 +130,8 @@ actually tried, which is **not** the order the module docs describe (see
 
 | Site | Mechanism | Brittleness |
 |---|---|---|
-| `connections.rs:361` `canonical_env_var` | `host` → `FASTVERK_TOKEN_<UPPER>`, non-alphanumerics → `_` | ⛔ A **string-equality join between two processes with no schema between them.** The producer (a runner entrypoint) and the consumer (this helper) each compute the name independently. Nothing checks they agreed. This is the 97/97 failure. |
-| `connections.rs:155` `host_file_token` | `canonical_env_var(host).replace("FASTVERK_TOKEN_", "FASTVERK_TOKEN_FILE_")` | ⛔ A **textual transform of a computed name**. Change the prefix in `canonical_env_var` and this silently produces a variable nothing sets — i.e. it fails open, and the test at `:523` would still pass because it hardcodes the expected name. |
+| `connections.rs:361` `canonical_env_var` | `host` → `TBZL_TOKEN_<UPPER>`, non-alphanumerics → `_` | ⛔ A **string-equality join between two processes with no schema between them.** The producer (a runner entrypoint) and the consumer (this helper) each compute the name independently. Nothing checks they agreed. This is the 97/97 failure. |
+| `connections.rs:155` `host_file_token` | `canonical_env_var(host).replace("TBZL_TOKEN_", "TBZL_TOKEN_FILE_")` | ⛔ A **textual transform of a computed name**. Change the prefix in `canonical_env_var` and this silently produces a variable nothing sets — i.e. it fails open, and the test at `:523` would still pass because it hardcodes the expected name. |
 | `oidc/src/main.rs:169` | A **second copy** of `canonical_env_var` | ⚠ There is a test asserting the two agree (`:191`), which is the right instinct — but it is a copy checked by a copy of the expectation, not one implementation. |
 | `uri.rs:24` | **Port is stripped** | ⚠ `rbe.tbzl.dev:8980` and `rbe.tbzl.dev:443` are one host to this helper. For a REAPI endpoint on a non-standard port beside an HTTPS service on the same name, they cannot be given different credentials. |
 | `connections.rs:245,256,267,287,349,379` | `match provider { "github" … "gitlab" … "buildbuddy" … }` | Six separate match/conditional sites keyed on one provider string. See [§4](#4--the-provider-model). |
@@ -178,11 +188,11 @@ Claims already exist in the code; they just are not treated as claims:
 
 1. a `Connection` in the user registry whose `host_patterns` match — `connections.rs:62`
 2. a config arm whose `hostPatterns` match — `config.rs:63`
-3. `FASTVERK_TOKEN_<HOST>` / `FASTVERK_TOKEN_FILE_<HOST>` set for exactly this host
+3. `TBZL_TOKEN_<HOST>` / `TBZL_TOKEN_FILE_<HOST>` set for exactly this host
 
 and one that should be added:
 
-4. `FASTVERK_CRED_REQUIRE=rbe.tbzl.dev,registry.tbzl.dev` — an explicit list, so
+4. `TBZL_CRED_REQUIRE=rbe.tbzl.dev,registry.tbzl.dev` — an explicit list, so
    a caller that *knows* it must authenticate a host can say so without relying
    on any of the above having been wired correctly.
 
@@ -190,7 +200,7 @@ Behavior: claim matched + secret resolved → header, exit 0. Claim matched +
 secret missing/empty/unreadable → **stderr explaining which claim matched and
 which source failed, exit 1**. No claim → `{"headers":{}}`, exit 0, as today.
 
-⚠ Gate it behind `FASTVERK_CRED_STRICT=1` for one release so the fleet can adopt
+⚠ Gate it behind `TBZL_CRED_STRICT=1` for one release so the fleet can adopt
 it deliberately, then flip the default. (`setup-tbzl`'s design doc already asks
 for exactly this flag by name, and records that the estate "has now paid for its
 absence twice.")
@@ -208,7 +218,7 @@ only loud channel is failure.
 
 ⭐ **It belongs in a `cred-helper doctor` subcommand**, run once before Bazel:
 
-- enumerate every `FASTVERK_TOKEN*` variable set in the environment
+- enumerate every `TBZL_TOKEN*` variable set in the environment
 - derive the host each one claims
 - compare against the hosts the build is configured to talk to
   (`--remote_cache`, `--remote_executor`, `--credential_helper=host=…`, the
@@ -216,13 +226,13 @@ only loud channel is failure.
 - report any variable that claims a host nobody will ask about, **and** any
   configured host no variable claims
 
-Rule 4 above (`FASTVERK_CRED_REQUIRE`) is the same idea compressed into the hot
+Rule 4 above (`TBZL_CRED_REQUIRE`) is the same idea compressed into the hot
 path, for callers that cannot run a preflight.
 
 ⭐⭐ **And the structural fix that makes the whole class go away:
 stop joining producer and consumer on a computed variable name.** A config arm
 with explicit `hostPatterns` has no such join. Recommend `setup-tbzl` render a
-`FASTVERK_CRED_CONFIG` arm instead of exporting `FASTVERK_TOKEN_FILE_<HOST>`;
+`TBZL_CRED_CONFIG` arm instead of exporting `TBZL_TOKEN_FILE_<HOST>`;
 keep the env convention as a documented fallback for callers that cannot write
 a file.
 
@@ -279,7 +289,7 @@ against an h2c backend would fail the handshake even if there were.
 
 `main.rs:71` tries `config::resolve_host` **after** `connections::resolve`
 returns `None` — and `connections::resolve` internally ends with the generic
-`FASTVERK_TOKEN_<HOST>` fallback (`:139`). So the precedence is:
+`TBZL_TOKEN_<HOST>` fallback (`:139`). So the precedence is:
 
 ```
 file-token env  >  user registry  >  built-in presets  >  generic env  >  config arms
@@ -290,7 +300,7 @@ and the built-in provider defaults." It does not. `main.rs:65-70` acknowledges
 the discrepancy and explains that splitting `connections::resolve` was avoided.
 
 ⚠ Consequences: a config arm cannot change how `github.com` authenticates, and
-a stray `FASTVERK_TOKEN_<HOST>` silently outranks an explicit, reviewed arm.
+a stray `TBZL_TOKEN_<HOST>` silently outranks an explicit, reviewed arm.
 For the "match arms come from configuration" claim to be true, arms must sit
 **above** the built-in presets and above the generic env fallback.
 
@@ -321,7 +331,7 @@ This is a one-line addition to the release matrix (the zig toolchain for
 
 `setup-tbzl`'s design doc pins the immutable tag partly because
 `credhelper-latest` supposedly "installs the *oldest* binary, predating
-`FASTVERK_TOKEN_FILE_<HOST>`."
+`TBZL_TOKEN_FILE_<HOST>`."
 
 Checked by downloading both manifests:
 
@@ -494,19 +504,19 @@ startup cost. Keeping TLS out of the hot-path binary is right.
 grpcs://rbe.tbzl.dev:8980
    ├──> --remote_executor / --remote_cache
    ├──> --credential_helper=rbe.tbzl.dev=<helper>
-   └──> FASTVERK_TOKEN_FILE_RBE_TBZL_DEV        ⭐ derived, never typed
+   └──> TBZL_TOKEN_FILE_RBE_TBZL_DEV        ⭐ derived, never typed
 ```
 
 | It needs | Status | Where it lands in this review |
 |---|---|---|
 | `linux-arm64` binary | ❌ absent, hard-fails | [F-5](#f-5--no-linux-arm64-artifact) |
-| `FASTVERK_CRED_STRICT=1` | ❌ absent, **asked for by name** | [§2.3](#23--the-fix-claimed-vs-unclaimed) — ⭐ this is the same recommendation, arrived at independently |
+| `TBZL_CRED_STRICT=1` | ❌ absent, **asked for by name** | [§2.3](#23--the-fix-claimed-vs-unclaimed) — ⭐ this is the same recommendation, arrived at independently |
 | A reliable rolling tag | ⚠ works; metadata lies | [F-6](#f-6--credhelper-latest-is-stale-is-false--and-worth-recording-as-a-way-things-lie) |
 | A probe that answers "is this host authenticated?" | ❌ — it re-implements Bazel's request shape by hand (`src/credprobe.rs:54`) | ⭐ `cred-helper doctor` ([§2.4](#24--but-claims-alone-would-not-have-caught-the-9797-incident)) is exactly this, and it belongs in the helper where the resolution logic lives, not in a copy. |
 
 ⭐ **Nothing `setup-tbzl` needs changes the recommendations. It converges on
 them.** It is also the right place to land the structural fix from §2.4:
-`setup-tbzl` writes a `FASTVERK_CRED_CONFIG` arm with an explicit `hostPatterns`
+`setup-tbzl` writes a `TBZL_CRED_CONFIG` arm with an explicit `hostPatterns`
 instead of exporting a name-joined env var, and the fragile join disappears at
 the only place that creates it.
 
@@ -623,7 +633,7 @@ Combined with the ECR incident ([§5.2](#52--stores-it-supports-vs-should)):
 
 ⭐ That reframes the hub from "a router that calls backends" to **"a cache with a
 background refresher."** Which is a much safer object — and note it is what
-`FASTVERK_TOKEN_FILE_<HOST>` plus the runner's refresh loop already *are*,
+`TBZL_TOKEN_FILE_<HOST>` plus the runner's refresh loop already *are*,
 minus the schema, minus the type safety, and minus a place to put the logic
 that four repos currently duplicate in shell.
 
@@ -657,7 +667,7 @@ than an optimization.
 | Event | Required behavior |
 |---|---|
 | Hub socket absent | ⭐ Fall through to in-process stores, silently. Absent hub = not configured. |
-| Hub configured (`FASTVERK_CRED_HUB` set) but unreachable | ⛔ **exit non-zero with a message naming the socket.** This is a claim under [§2.3](#23--the-fix-claimed-vs-unclaimed) rule 4. Never anonymous. |
+| Hub configured (`TBZL_CRED_HUB` set) but unreachable | ⛔ **exit non-zero with a message naming the socket.** This is a claim under [§2.3](#23--the-fix-claimed-vs-unclaimed) rule 4. Never anonymous. |
 | Hub reachable but slow | ⛔ Client deadline well under `--credential_helper_timeout` (recommend 1s). On deadline: exit non-zero. ⚠ Never "wait and hope" — that is the ECR failure exactly. |
 | Hub returns NOT_FOUND for a claimed host | ⛔ exit non-zero. |
 | Hub returns NOT_FOUND for an unclaimed host | ✅ `{"headers":{}}`, exit 0. |
@@ -747,7 +757,7 @@ at analysis" trap applies **only when you define your own
 `@rules_rust_prost`'s default. A root-module registration resolves first, so
 this works — and gate registers it `dev_dependency = True` for the separate,
 correct reason that a non-dev `register_toolchains` propagates a Rust toolchain
-onto every consumer of the module. ⚠ `fastverk_credresolve` **is** consumed as a
+onto every consumer of the module. ⚠ `tbzl_credresolve` **is** consumed as a
 `bazel_dep` (by `fvkit`), so follow gate exactly here.
 
 ⚠ Also check while in `MODULE.bazel`: `use_repo(crate, "crates")` claims the
@@ -825,14 +835,14 @@ not landed.
 | # | Step | Breaks consumers? | Notes |
 |---|---|---|---|
 | **0** | ✅ **DONE (#8)** — Remove BuildBuddy from this repo's build config | ❌ no — build config only | Lets the key be **deleted**, not rotated. Measured: zero cache hits ever; first BuildBuddy-free release ran 366s, matching the historical cold profile exactly. |
-| **1** | ⚠ **PARTIAL (#9, #10)** — Fail-open fix ([§2.3](#23--the-fix-claimed-vs-unclaimed)) | ❌ no — opt-in, default unchanged | Shipped as `FASTVERK_CRED_REQUIRE`: rule 4 (an explicit host list) only. ⛔ **Rules 1–3 remain open** — a host the registry or a config arm already claims is still silently anonymous. ⚠ #10 was needed because the matching rule shipped untested: an inverted implementation passed the whole suite. |
+| **1** | ⚠ **PARTIAL (#9, #10)** — Fail-open fix ([§2.3](#23--the-fix-claimed-vs-unclaimed)) | ❌ no — opt-in, default unchanged | Shipped as `TBZL_CRED_REQUIRE`: rule 4 (an explicit host list) only. ⛔ **Rules 1–3 remain open** — a host the registry or a config arm already claims is still silently anonymous. ⚠ #10 was needed because the matching rule shipped untested: an inverted implementation passed the whole suite. |
 | **2** | ⚠ **PARTIAL (#11)** — `cred-helper doctor` + publish `linux-arm64` + publish `fastverk-oidc` | ❌ no — new assets | ✅ Both artifacts publish (verified live: 7 assets). ⛔ **`doctor` is not built**, so the 97/97 shape — a token present under a name nobody asks for — is still undetectable. |
 | **3** | Fix precedence: arms above presets ([F-3](#f-3--config-arms-can-never-override-a-built-in-preset)) | ⚠ **behavior change** | A host with both an arm and an env var now resolves via the arm. Correct, but it must be released deliberately, not folded into another step. |
 | **4** | ✅ **DONE (#12)** — Bazelify codegen: `build.rs` deleted, `proto_library` + a tonic-free prost toolchain ([§7.1](#71--the-current-codegen-path-is-the-defect)–[§7.2](#72--two-toolchains-from-one-proto)) | ❌ no — behavior identical, **+1456 bytes (+0.1%)** | ⭐ Verified tonic-free by the linked rlib list — no tokio/tonic/mio/socket2. Both §7.2 traps were real and both bit: `prost-types` declared-unused, and an explicit `tonic_plugin_flag = ""`. |
 | **5** | `rules_aip` + lint, conflicts resolved per [§7.3](#73--rules_aip--adopt-with-reported-conflicts); `ResolvedCred` → proto | ❌ no | ⭐ **Unblocked by #12** — `connection.proto` is a real `proto_library` now, so the lint and any descriptor consumer have something to attach to. |
 | **6** | Define the `SecretStore` proto `service`; in-process impls unchanged | ❌ no — nothing serves it yet | ⭐ The contract lands with **no runtime risk**, and #12 built the machinery it needs. The cheap half of the redesign; it can sit here indefinitely. |
 | **7** | Client-credentials secret source ([§5.5](#55--the-ps-aux-claim--confirmed-and-worse-than-reported)) | ⚠ new capability | ⭐ Deletes four hand-rolled shell refresh loops and closes the argv exposure. Background-refresher shape only — never synchronous in `get`. |
-| **8** | Hub, per-pod sidecar, remote stores behind it ([§6.4](#64--the-shape-if-it-is-built)) | ⚠ new deployment dep for CI; **none locally** | ⛔ **Still blocked on step 1, which is only half done.** `FASTVERK_CRED_REQUIRE` covers a host a caller explicitly lists; a hub failure on any other host is still indistinguishable from "this host is anonymous". |
+| **8** | Hub, per-pod sidecar, remote stores behind it ([§6.4](#64--the-shape-if-it-is-built)) | ⚠ new deployment dep for CI; **none locally** | ⛔ **Still blocked on step 1, which is only half done.** `TBZL_CRED_REQUIRE` covers a host a caller explicitly lists; a hub failure on any other host is still indistinguishable from "this host is anonymous". |
 
 ⭐ Steps 0–2 are additive and independently valuable; steps 4–6 are pure
 build/contract work with no runtime risk; only 3, 7, and 8 change behavior.

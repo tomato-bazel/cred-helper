@@ -1,6 +1,6 @@
-# fastverk/cred-helper
+# tomato-bazel/cred-helper
 
-The fastverk **universal Bazel credential helper** and its reusable
+The Tomato Bazel **universal Bazel credential helper** and its reusable
 `credresolve` core. Resolves the auth header for a Bazel fetch URI from a
 host→connection registry, through pluggable secret backends — **keychain**
 (local/mac), **env vars** (CI), and **file** — degrading to anonymous on any
@@ -20,15 +20,15 @@ ECR minting read as *"RBE is starved"*. In both, the helper answered `{"headers"
 0, Bazel sent no `Authorization` header, and the far end returned `UNAUTHENTICATED` — so the
 symptom named the wrong system entirely.
 
-⭐ **`FASTVERK_CRED_REQUIRE` names the hosts that must authenticate**, comma-separated. For
+⭐ **`TBZL_CRED_REQUIRE` names the hosts that must authenticate**, comma-separated. For
 those hosts only, a miss is a non-zero exit with a message naming the variable the helper
 actually looks up:
 
 ```console
-$ FASTVERK_CRED_REQUIRE=rbe.tbzl.dev cred-helper get <<<'{"uri":"https://rbe.tbzl.dev/"}'
-cred-helper: no credential resolved for rbe.tbzl.dev, which FASTVERK_CRED_REQUIRE lists as requiring one.
+$ TBZL_CRED_REQUIRE=rbe.tbzl.dev cred-helper get <<<'{"uri":"https://rbe.tbzl.dev/"}'
+cred-helper: no credential resolved for rbe.tbzl.dev, which TBZL_CRED_REQUIRE lists as requiring one.
 ...
-Check that FASTVERK_TOKEN_FILE_RBE_TBZL_DEV names a readable, non-empty file
+Check that TBZL_TOKEN_FILE_RBE_TBZL_DEV names a readable, non-empty file
 $ echo $?
 1
 ```
@@ -46,9 +46,9 @@ with **no wildcards**, so `*` cannot sneak in as "require everything".
 
 | What | Where |
 |---|---|
-| **`credresolve`** (library) | the contract: `connection.proto` schema, the read/resolve path, and the `SecretStore` backends. `prost`-only, dependency-light. The single source of truth (fvkit layers `connect`/OAuth on top). |
+| **`credresolve`** (library) | the contract: `connection.proto` schema, the read/resolve path, and the `SecretStore` backends. `prost`-only, dependency-light. The single source of truth (`fvkit` in tomato-bazel/tbzl layers `connect`/OAuth on top). |
 | **`cred-helper`** (binary) | a thin wrapper implementing the Bazel credential-helper protocol over `credresolve::resolve`. |
-| **`fastverk-oidc`** (binary) | the keyless CI path: trades a GitHub Actions OIDC token for a short-lived fastverk token (RFC 8693) and exports it as `FASTVERK_TOKEN_<HOST>`. Kept a separate crate so its TLS stack never enters the per-fetch helper. |
+| **`fastverk-oidc`** (binary) | the keyless CI path for the fastverk identity broker: trades a GitHub Actions OIDC token for a short-lived fastverk token (RFC 8693) and exports it as `TBZL_TOKEN_<HOST>`, the variable this helper reads. Kept a separate crate so its TLS stack never enters the per-fetch helper. It keeps its name because it is that broker's client. |
 | **Prebuilt release artifacts** | see below — published per commit, credential-free. |
 
 ## Release artifacts
@@ -79,7 +79,7 @@ sorts by it, which has already caused it to be read as stale when it was not.
 
 ```starlark
 http_file(
-    name = "fastverk_cred_helper_layer",
+    name = "tbzl_cred_helper_layer",
     urls = ["https://github.com/tomato-bazel/cred-helper/releases/download/credhelper-<sha>/cred-helper-linux-amd64-layer.tar"],
     sha256 = "<from cred-helper-sha256.txt>",
     downloaded_file_path = "cred-helper-linux-amd64-layer.tar",
@@ -90,7 +90,7 @@ http_file(
 the old org today, but a redirect is not a contract, and an `http_file` pinned
 by `sha256` against one that stops redirecting is a fleet-wide fetch failure.
 
-Add `@fastverk_cred_helper_layer//file` to your image `tars`, keep an unscoped
+Add `@tbzl_cred_helper_layer//file` to your image `tars`, keep an unscoped
 `--credential_helper=/usr/local/bin/cred-helper`.
 
 ## Runtime auth (credential-free artifacts)
@@ -100,13 +100,40 @@ helper resolves them at runtime. First non-empty wins:
 
 - GitHub hosts → `GITHUB_TOKEN` / `GH_TOKEN` → `Authorization: Bearer`
 - GitLab (gitlab.com) → `GITLAB_TOKEN` → `Authorization: Bearer`
-- canonical form for any built-in connection: `FASTVERK_TOKEN_<ID>`
-- **any other host** (e.g. a self-hosted GitLab) → `FASTVERK_TOKEN_<HOST>` (host
-  uppercased, non-alphanumerics → `_`, e.g. `FASTVERK_TOKEN_GIT_EXAMPLE_COM`) →
+- canonical form for any built-in connection: `TBZL_TOKEN_<ID>`
+- **any other host** (e.g. a self-hosted GitLab) → `TBZL_TOKEN_<HOST>` (host
+  uppercased, non-alphanumerics → `_`, e.g. `TBZL_TOKEN_GIT_EXAMPLE_COM`) →
   `Authorization: Bearer`. Nothing host-specific is baked into the tool.
 
-On mac/local the helper reads the OS **Keychain** (via the fastverk app's
-connection registry), which takes precedence over env.
+On mac/local the helper reads the OS **Keychain** (via the connection registry
+the Tomato Bazel app and the `tbzl` CLI write, in the `tbzl` settings folder),
+which takes precedence over env.
+
+## Names
+
+Everything the helper reads is named for Tomato Bazel. The names are a contract
+with whoever sets them, and nothing checks that the two sides agree: a variable
+with one wrong byte is a variable nobody reads, and the fetch goes out anonymous.
+
+| Name | What it is |
+|---|---|
+| `TBZL_TOKEN_<ID>` | the token for a built-in connection (`TBZL_TOKEN_GITHUB`) or for any host (`TBZL_TOKEN_GIT_EXAMPLE_COM`) |
+| `TBZL_TOKEN_FILE_<HOST>` | path of a file holding the host's token, read fresh on every call so a producer can refresh it |
+| `TBZL_TOKEN_FILE_TTL_SECS` | how long a file token is advertised as valid (default 600) |
+| `TBZL_CRED_CONFIG` | path of the rendered `credentials.json` arms |
+| `TBZL_CRED_REQUIRE` | hosts that must authenticate (see above) |
+| `TBZL_CONFIG_DIR` | overrides the settings folder, which is `tbzl` under the OS config directory |
+| `TBZL_SOCKET` | overrides the daemon socket, which is `tbzld.sock` |
+| `TBZL_NO_DAEMON` | `1` skips the daemon and reads the Keychain directly |
+| Keychain service `tbzl.<id>` | where a connection's secret lives on a Mac |
+
+`<ID>` and `<HOST>` are uppercased, with every non-alphanumeric byte as `_`.
+
+⛔ **These were `FASTVERK_*`, the `fastverk` folder, `fvd.sock` and Keychain
+`fastverk.<id>` in every release up to `credhelper-b7a4935d982e`.** The switch
+is clean: this helper does not read the old names. Whoever sets the variables
+(`tomato-bazel/setup-tbzl`, the build operator, a runner image's entrypoint, a
+workflow) has to move in the same step that takes a newer helper.
 
 ## Build
 

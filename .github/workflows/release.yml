@@ -1,6 +1,6 @@
 name: release
 
-# Build + publish the fastverk cred-helper as GitHub Release artifacts on THIS
+# Build + publish the cred-helper as GitHub Release artifacts on THIS
 # (public) repo, so consumers — CI on gitlab/github runners + local mac —
 # fetch them with NO auth. Native publish via the repo's own GITHUB_TOKEN (no
 # cross-repo token, no App, no PAT).
@@ -11,7 +11,7 @@ name: release
 # SIX credential-free artifacts each + a sha256 manifest. Tokens are injected
 # as env vars per consuming CI job; the helper resolves them at runtime.
 #
-# ⭐ One macos-14 job builds all four targets: darwin/arm64 natively, and
+# ⭐ One macOS job builds all four targets: darwin/arm64 natively, and
 # linux/{amd64,arm64} via the zig hermetic cc toolchain. No linux runner, no
 # matrix, no cross-job artifact passing.
 
@@ -40,8 +40,19 @@ permissions:
 
 jobs:
   publish:
-    # macos-14 builds darwin/arm64 natively AND linux/amd64 via zig, one job.
-    runs-on: macos-14
+    # One macOS runner builds darwin/arm64 natively AND linux/amd64 via zig.
+    #
+    # ⛔ This was `macos-14`, and GitHub retired that image on 2026-11-02. A job
+    # that names a retired image is CANCELLED in about a second with no steps
+    # and no log ("The configuration 'macos-14-arm64-us-default' is not
+    # supported" is only an annotation), so both pushes to main after that date
+    # published nothing and nothing reported it. ci.yml runs this same build on
+    # this same label for every pull request, so the next retirement fails a
+    # pull request instead of a release.
+    #
+    # ⚠ The image no longer decides which macOS the darwin binary runs on:
+    # `--macos_minimum_os` in .bazelrc does. Keep the two labels in step.
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
         with:

@@ -1,4 +1,4 @@
-"""credresolve — the fastverk credential-resolution core library.
+"""credresolve — the Tomato Bazel credential-resolution core library.
 
 ⭐ Proto codegen comes from `//proto/fastverk/v1:connection_rs`
 (`rust_prost_library`), NOT from a cargo build script. It used to run

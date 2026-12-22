@@ -1,0 +1,64 @@
+name: ci
+
+# The pull request check: `bazel test //...` on the host this repo releases
+# from. release.yml builds and publishes on every push to main and runs no
+# tests, so until this workflow existed nothing ran the tests before a merge
+# became a release that consumers pin.
+#
+# Same runner, Bazel setup and disk cache as release.yml, so a pull request
+# starts from the cache the last release on main wrote.
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: bazel test //... (macos-15)
+    # The label release.yml uses. Keep them in step.
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: bazel-contrib/setup-bazel@0.13.0
+        with:
+          bazelisk-cache: true
+          disk-cache: true
+
+      # No secrets in this job. The tests need none, and
+      # //:no_secret_in_argv_test guards this file as it does release.yml.
+      - name: Test
+        run: bazel test //... --keep_going
+
+      # The darwin binary is the one artifact built natively here, and the macOS
+      # it is stamped for comes from `--macos_minimum_os` in .bazelrc, not from
+      # this runner's Xcode. Read it back, so moving the runner label cannot
+      # quietly raise the floor for everyone who installs the helper on a Mac.
+      - name: The darwin helper is built for the macOS .bazelrc names
+        run: |
+          set -euo pipefail
+          want=$(sed -n 's/^build:macos --macos_minimum_os=//p' .bazelrc)
+          [ -n "$want" ] || { echo "::error::.bazelrc sets no --macos_minimum_os"; exit 1; }
+          bazel build //cred-helper:cred_helper
+          bin=$(bazel cquery --output=files //cred-helper:cred_helper)
+          got=$(otool -l "$bin" | awk '/LC_BUILD_VERSION/ { f = 1 } f && $1 == "minos" { print $2; exit }')
+          echo "minos: built ${got}, .bazelrc ${want}"
+          [ "$got" = "$want" ] || { echo "::error::the darwin helper is stamped minos '${got}', but .bazelrc says ${want}"; exit 1; }
+
+      # The release cross-compiles the Linux binaries from this same runner.
+      # Build one of each here so a change that breaks that build fails on the
+      # pull request, not in the release run after the merge.
+      - name: Cross-compile the Linux release targets
+        run: |
+          bazel build --platforms=//tools/oci:linux_amd64 \
+            //cred-helper:cred_helper //cred-helper:cred_helper_layer //oidc:fastverk-oidc
+          bazel build --platforms=//tools/oci:linux_arm64 \
+            //cred-helper:cred_helper //oidc:fastverk-oidc
