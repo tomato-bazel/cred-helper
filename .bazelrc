@@ -17,6 +17,15 @@ build:linux --sandbox_add_mount_pair=/tmp
 build:linux --host_linkopt=-Wl,--no-gc-sections
 build:linux --linkopt=-Wl,--no-gc-sections
 
+# The oldest macOS the darwin helper is built for, stated instead of inherited.
+#
+# Without this flag the linker stamps the binary with the SDK version of whatever
+# Xcode built it. Every release up to credhelper-b7a4935d982e carries
+# `minos 14.5` only because the runner was macos-14; the same source built on a
+# newer runner would be stamped as needing that newer macOS. 14.0 keeps the floor
+# those releases had. ci.yml reads the value back out of the built binary.
+build:macos --macos_minimum_os=14.0
+
 # ─── No remote cache. This is deliberate; do not re-add one ─────────
 # There used to be a `build:remote` block pointing --remote_cache/--bes_backend
 # at grpcs://remote.buildbuddy.io, authenticated by BUILDBUDDY_API_KEY. It is

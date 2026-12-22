@@ -21,8 +21,9 @@ concurrency:
 
 jobs:
   test:
-    name: bazel test //... (macos-14)
-    runs-on: macos-14
+    name: bazel test //... (macos-15)
+    # The label release.yml uses. Keep them in step.
+    runs-on: macos-15
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -36,6 +37,21 @@ jobs:
       # //:no_secret_in_argv_test guards this file as it does release.yml.
       - name: Test
         run: bazel test //... --keep_going
+
+      # The darwin binary is the one artifact built natively here, and the macOS
+      # it is stamped for comes from `--macos_minimum_os` in .bazelrc, not from
+      # this runner's Xcode. Read it back, so moving the runner label cannot
+      # quietly raise the floor for everyone who installs the helper on a Mac.
+      - name: The darwin helper is built for the macOS .bazelrc names
+        run: |
+          set -euo pipefail
+          want=$(sed -n 's/^build:macos --macos_minimum_os=//p' .bazelrc)
+          [ -n "$want" ] || { echo "::error::.bazelrc sets no --macos_minimum_os"; exit 1; }
+          bazel build //cred-helper:cred_helper
+          bin=$(bazel cquery --output=files //cred-helper:cred_helper)
+          got=$(otool -l "$bin" | awk '/LC_BUILD_VERSION/ { f = 1 } f && $1 == "minos" { print $2; exit }')
+          echo "minos: built ${got}, .bazelrc ${want}"
+          [ "$got" = "$want" ] || { echo "::error::the darwin helper is stamped minos '${got}', but .bazelrc says ${want}"; exit 1; }
 
       # The release cross-compiles the Linux binaries from this same runner.
       # Build one of each here so a change that breaks that build fails on the
