@@ -13,3 +13,6 @@ MODULE.bazel.lock
 /cred-helper-sha256.txt
 /fastverk-oidc-linux-amd64
 /fastverk-oidc-linux-arm64
+/tbzl-login-darwin-arm64
+/tbzl-login-linux-amd64
+/tbzl-login-linux-arm64

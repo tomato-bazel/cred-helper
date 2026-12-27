@@ -9,7 +9,9 @@
 //!   * stdout `{"headers":{"Header-Name":["value"]}}`.
 //!   * Any miss (no matching connection, no stored secret, malformed
 //!     request, or non-`get` argv) yields `{"headers":{}}` and exit 0, so
-//!     a fetch degrades to anonymous rather than failing the build.
+//!     a fetch degrades to anonymous rather than failing the build. The
+//!     exceptions are hosts listed in `TBZL_CRED_REQUIRE` and hosts with a
+//!     `tbzl-login` login, where a miss is an error.
 //!
 //! Resolves secrets inline (keychain locally, env vars in CI) so it stays
 //! fast on Bazel's per-host hot path.
@@ -52,6 +54,15 @@ fn main() -> std::process::ExitCode {
     // into an error. A global strict mode would be unusable — it is the version of this idea
     // that gets reverted the first afternoon.
     if is_anonymous(&out) {
+        // Someone signed in for this host, which says the same thing as listing it.
+        if let Some(host) = login_miss(&body) {
+            eprintln!(
+                "cred-helper: no token for {host}, which has a login. The reason is above. \
+                 `{0} status` lists the logins, and `{0} logout --host {host}` removes this one.",
+                credresolve::login::PROGRAM
+            );
+            return std::process::ExitCode::FAILURE;
+        }
         if let Some(host) = required_miss(&body) {
             eprintln!(
                 "cred-helper: no credential resolved for {host}, which {REQUIRE_ENV} lists as \
@@ -92,6 +103,13 @@ fn main() -> std::process::ExitCode {
 /// secrets), so this is defensive: it keeps the check true if one ever learns how.
 fn is_anonymous(out: &str) -> bool {
     out.trim() == EMPTY || out.contains("\"headers\":{}") || out.contains("[\"\"]")
+}
+
+/// The request's host, if someone signed in for it with `tbzl-login`.
+fn login_miss(body: &str) -> Option<String> {
+    let uri = credresolve::uri::parse_request_uri(body)?;
+    let host = credresolve::uri::host_of(&uri);
+    credresolve::login::covers(host).then(|| host.to_ascii_lowercase())
 }
 
 /// The request's host, if `TBZL_CRED_REQUIRE` lists it.
