@@ -59,6 +59,7 @@ jobs:
       - name: Cross-compile the Linux release targets
         run: |
           bazel build --platforms=//tools/oci:linux_amd64 \
-            //cred-helper:cred_helper //cred-helper:cred_helper_layer //oidc:fastverk-oidc
+            //cred-helper:cred_helper //cred-helper:cred_helper_layer //oidc:fastverk-oidc \
+            //login:tbzl-login
           bazel build --platforms=//tools/oci:linux_arm64 \
-            //cred-helper:cred_helper //oidc:fastverk-oidc
+            //cred-helper:cred_helper //oidc:fastverk-oidc //login:tbzl-login

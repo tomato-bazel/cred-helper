@@ -24,6 +24,7 @@ pub mod connections;
 pub mod credstore;
 pub mod daemon;
 pub mod gitlab;
+pub mod login;
 pub mod paths;
 pub mod secretstore;
 pub mod uri;

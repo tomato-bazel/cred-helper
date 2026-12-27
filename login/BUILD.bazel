@@ -1,0 +1,46 @@
+"""tbzl-login — signs a person or a GitHub Actions job in to a hosted Tomato Bazel service.
+
+A standalone binary for the reason //oidc is one: the TLS stack stays out of the
+per-fetch cred-helper, which runs this program from its own folder when a host has a
+login (see credresolve/src/login.rs).
+"""
+
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_test")
+
+package(default_visibility = ["//visibility:public"])
+
+rust_binary(
+    name = "tbzl-login",
+    srcs = glob(["src/**/*.rs"]),
+    crate_root = "src/main.rs",
+    edition = "2021",
+    deps = [
+        "//credresolve",
+        "@crates//:anyhow",
+        "@crates//:serde_json",
+        "@crates//:ureq",
+    ],
+)
+
+rust_test(
+    name = "tbzl-login_test",
+    crate = ":tbzl-login",
+    edition = "2021",
+)
+
+# The real programs against fake servers on this machine.
+rust_test(
+    name = "end_to_end_test",
+    srcs = ["tests/end_to_end.rs"],
+    data = [
+        ":tbzl-login",
+        "//cred-helper:cred_helper",
+    ],
+    edition = "2021",
+    env = {
+        "HELPER": "$(rootpath //cred-helper:cred_helper)",
+        "LOGIN": "$(rootpath :tbzl-login)",
+    },
+)
+
+exports_files(["Cargo.toml"])

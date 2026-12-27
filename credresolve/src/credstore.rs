@@ -90,6 +90,12 @@ pub fn get(service: &str, account: &str) -> anyhow::Result<Option<String>> {
     backend::get(service, account)
 }
 
+/// Read an item without asking the daemon: for a program reading its own item, which
+/// macOS already lets it open without a prompt.
+pub fn get_direct(service: &str, account: &str) -> anyhow::Result<Option<String>> {
+    backend::get(service, account)
+}
+
 /// Whether to bypass the daemon and read the Keychain directly. `tbzld` sets
 /// `TBZL_NO_DAEMON=1` for its own reads so it never calls back into the
 /// daemon client; it's also a manual escape hatch for diagnostics.

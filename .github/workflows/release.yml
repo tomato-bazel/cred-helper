@@ -8,7 +8,7 @@ name: release
 # Two releases per merge:
 #   - credhelper-latest  — rolling "what's newest" pointer (clobbered).
 #   - credhelper-<sha>   — IMMUTABLE per-commit release; pin (url, sha256).
-# SIX credential-free artifacts each + a sha256 manifest. Tokens are injected
+# NINE credential-free artifacts each + a sha256 manifest. Tokens are injected
 # as env vars per consuming CI job; the helper resolves them at runtime.
 #
 # ⭐ One macOS job builds all four targets: darwin/arm64 natively, and
@@ -21,6 +21,7 @@ on:
     paths:
       - 'credresolve/**'
       - 'cred-helper/**'
+      - 'login/**'
       # ⛔ `oidc/**` was MISSING here, and that is why fastverk-oidc had no
       # release asset for six weeks: it built green, tested green, and a change
       # to it triggered no release. The keyless-CI story this repo advertises
@@ -64,7 +65,7 @@ jobs:
           bazelisk-cache: true
           disk-cache: true
 
-      - name: Build artifacts (cred-helper + fastverk-oidc, 3 platforms)
+      - name: Build artifacts (cred-helper + tbzl-login + fastverk-oidc, 3 platforms)
         # ⛔ NO SECRETS IN THIS STEP, and it must stay that way.
         #
         # This step used to take BUILDBUDDY_API_KEY and pass it as
@@ -114,12 +115,18 @@ jobs:
           emit //oidc:fastverk-oidc fastverk-oidc-linux-amd64 $AMD64
           emit //oidc:fastverk-oidc fastverk-oidc-linux-arm64 $ARM64
 
-          chmod 0755 cred-helper-darwin-arm64 cred-helper-linux-amd64 \
-                     cred-helper-linux-arm64 fastverk-oidc-linux-*
+          # tbzl-login — the sign-in. The helper runs it from its own folder, so
+          # every platform that gets a cred-helper gets one of these.
+          emit //login:tbzl-login tbzl-login-darwin-arm64
+          emit //login:tbzl-login tbzl-login-linux-amd64 $AMD64
+          emit //login:tbzl-login tbzl-login-linux-arm64 $ARM64
 
-          # ⚠ Both prefixes, or the manifest silently omits fastverk-oidc and a
+          chmod 0755 cred-helper-darwin-arm64 cred-helper-linux-amd64 \
+                     cred-helper-linux-arm64 fastverk-oidc-linux-* tbzl-login-*
+
+          # ⚠ Every prefix, or the manifest silently omits a program and a
           # consumer pinning by sha256 has nothing to pin against.
-          shasum -a 256 cred-helper-* fastverk-oidc-* > cred-helper-sha256.txt
+          shasum -a 256 cred-helper-* fastverk-oidc-* tbzl-login-* > cred-helper-sha256.txt
           cat cred-helper-sha256.txt
 
           # ⭐ Fail the release rather than publish a partial one. `gh release
@@ -127,7 +134,9 @@ jobs:
           # and only surface as a 404 in a consumer's http_file weeks later.
           for f in cred-helper-darwin-arm64 cred-helper-linux-amd64 \
                    cred-helper-linux-arm64 cred-helper-linux-amd64-layer.tar \
-                   fastverk-oidc-linux-amd64 fastverk-oidc-linux-arm64; do
+                   fastverk-oidc-linux-amd64 fastverk-oidc-linux-arm64 \
+                   tbzl-login-darwin-arm64 tbzl-login-linux-amd64 \
+                   tbzl-login-linux-arm64; do
             [ -s "$f" ] || { echo "::error::expected artifact missing or empty: $f"; exit 1; }
           done
 
@@ -136,7 +145,7 @@ jobs:
           # publish steps below, so adding an artifact meant remembering three
           # places. Missing one is silent: the release just lacks a file.
           {
-            echo "RELEASE_FILES=cred-helper-darwin-arm64 cred-helper-linux-amd64 cred-helper-linux-arm64 cred-helper-linux-amd64-layer.tar fastverk-oidc-linux-amd64 fastverk-oidc-linux-arm64 cred-helper-sha256.txt"
+            echo "RELEASE_FILES=cred-helper-darwin-arm64 cred-helper-linux-amd64 cred-helper-linux-arm64 cred-helper-linux-amd64-layer.tar fastverk-oidc-linux-amd64 fastverk-oidc-linux-arm64 tbzl-login-darwin-arm64 tbzl-login-linux-amd64 tbzl-login-linux-arm64 cred-helper-sha256.txt"
           } >> "$GITHUB_ENV"
 
       - name: Publish rolling prerelease (credhelper-latest)
@@ -176,7 +185,7 @@ jobs:
           else
             NOTES="Immutable cred-helper pinned to commit ${SHA}. Pin (url, sha256) against this tag.
 
-          Assets: cred-helper for darwin-arm64 / linux-amd64 / linux-arm64, the linux-amd64 layer tar (installs /usr/local/bin/cred-helper, 0755), and fastverk-oidc for linux-amd64 / linux-arm64."
+          Assets: cred-helper for darwin-arm64 / linux-amd64 / linux-arm64, the linux-amd64 layer tar (installs /usr/local/bin/cred-helper, 0755), tbzl-login for the same three platforms, and fastverk-oidc for linux-amd64 / linux-arm64."
             gh release create "$TAG" $RELEASE_FILES --title "cred-helper ${SHA}" --notes "$NOTES" --prerelease --target "$GITHUB_SHA"
           fi
           # ⚠ tomato-bazel, not fastverk — the repo was transferred and this URL

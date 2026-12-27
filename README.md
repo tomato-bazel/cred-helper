@@ -49,6 +49,7 @@ with **no wildcards**, so `*` cannot sneak in as "require everything".
 | **`credresolve`** (library) | the contract: `connection.proto` schema, the read/resolve path, and the `SecretStore` backends. `prost`-only, dependency-light. The single source of truth (`fvkit` in tomato-bazel/tbzl layers `connect`/OAuth on top). |
 | **`cred-helper`** (binary) | a thin wrapper implementing the Bazel credential-helper protocol over `credresolve::resolve`. |
 | **`fastverk-oidc`** (binary) | the keyless CI path for the fastverk identity broker: trades a GitHub Actions OIDC token for a short-lived fastverk token (RFC 8693) and exports it as `TBZL_TOKEN_<HOST>`, the variable this helper reads. Kept a separate crate so its TLS stack never enters the per-fetch helper. It keeps its name because it is that broker's client. |
+| **`tbzl-login`** (binary) | signs a person or a GitHub Actions job in to a hosted Tomato Bazel service, and renews the token for `cred-helper` (see [Signing in](#signing-in-to-a-hosted-service)). A separate crate for the same reason. |
 | **Prebuilt release artifacts** | see below — published per commit, credential-free. |
 
 ## Release artifacts
@@ -64,6 +65,7 @@ Every commit to `main` publishes both a rolling `credhelper-latest` and an
 | `cred-helper-linux-amd64-layer.tar` | OCI layer installing `/usr/local/bin/cred-helper`, 0755 |
 | `fastverk-oidc-linux-amd64` | Linux x86-64 |
 | `fastverk-oidc-linux-arm64` | Linux aarch64 |
+| `tbzl-login-darwin-arm64`, `tbzl-login-linux-amd64`, `tbzl-login-linux-arm64` | the sign-in, for the same three platforms |
 | `cred-helper-sha256.txt` | sha256 of every artifact above |
 
 ## Consume the prebuilt helper
@@ -109,6 +111,41 @@ On mac/local the helper reads the OS **Keychain** (via the connection registry
 the Tomato Bazel app and the `tbzl` CLI write, in the `tbzl` settings folder),
 which takes precedence over env.
 
+## Signing in to a hosted service
+
+`tbzl-login` gets short-lived tokens from a Tomato Bazel token service. Install it as
+`tbzl-login` in the same folder as the helper, which runs it from there and nowhere else.
+
+```sh
+# On a laptop: prints a link and a code, and waits for you to approve it.
+tbzl-login login --issuer https://id.tbzl.dev --host cache.tbzl.dev
+
+# In a GitHub Actions job with `permissions: id-token: write`: no stored secret.
+tbzl-login github --issuer https://id.tbzl.dev --host cache.tbzl.dev --team acme \
+  --scope "rbe:cache:read rbe:cache:write"
+```
+
+⚠ These are the intended addresses. The token service is not deployed yet.
+
+After that, `cred-helper` answers for the host. A token lasts minutes. Two minutes before
+it ends Bazel asks again, and the helper runs `tbzl-login token`, which renews it: from the
+sign-in on a laptop, from GitHub in a job. Builds that renew at once wait for each other.
+
+- **Team.** With one team, `login` uses it. With several, name one with `--team`. Naming a
+  team that invited you accepts the invitation. `--new-team <name>` creates one, which
+  works once we switch it on.
+- **Access.** `rbe:cache:read` unless `--scope` asks for more. The token service gives all of
+  what is asked for or refuses.
+- **A host with a login never goes out anonymous.** If there is no token, the helper exits
+  non-zero and says why, as it does for `TBZL_CRED_REQUIRE`.
+- **Precedence.** A `TBZL_TOKEN_*` variable or a connection for the host still wins.
+- **Where the sign-in is kept.** On a Mac, in the login Keychain (service `tbzl.login`), so
+  macOS may ask once after `tbzl-login` is updated. Elsewhere, and for a job, in a file only
+  you can read, `logins.d/<host>.json` in the settings folder. `logins.json` beside it lists
+  the logins and holds no secret.
+- `tbzl-login status` lists the logins. `tbzl-login logout --host <host>` forgets one on this
+  machine; it does not end the sign-in at the provider.
+
 ## Names
 
 Everything the helper reads is named for Tomato Bazel. The names are a contract
@@ -123,6 +160,7 @@ with one wrong byte is a variable nobody reads, and the fetch goes out anonymous
 | `TBZL_CRED_CONFIG` | path of the rendered `credentials.json` arms |
 | `TBZL_CRED_REQUIRE` | hosts that must authenticate (see above) |
 | `TBZL_CONFIG_DIR` | overrides the settings folder, which is `tbzl` under the OS config directory |
+| `TBZL_LOGIN_STORE` | `file` keeps a sign-in in a file on a Mac too, for a Mac with no unlocked Keychain |
 | `TBZL_SOCKET` | overrides the daemon socket, which is `tbzld.sock` |
 | `TBZL_NO_DAEMON` | `1` skips the daemon and reads the Keychain directly |
 | Keychain service `tbzl.<id>` | where a connection's secret lives on a Mac |
@@ -147,4 +185,5 @@ bazel test //... --keep_going                                      # host
 bazel build //cred-helper:cred_helper_layer --platforms=//tools/oci:linux_amd64
 bazel build //cred-helper:cred_helper       --platforms=//tools/oci:linux_arm64
 bazel build //oidc:fastverk-oidc            --platforms=//tools/oci:linux_amd64
+bazel build //login:tbzl-login              --platforms=//tools/oci:linux_amd64
 ```

@@ -11,7 +11,7 @@ use anyhow::{bail, Context, Result};
 use prost::Message;
 
 use crate::proto::{AuthKind, Connection, ConnectionRegistry, OAuthConfig};
-use crate::{gitlab, paths, secretstore, uri};
+use crate::{gitlab, login, paths, secretstore, uri};
 
 /// Load the persisted registry, or an empty one when none exists.
 pub fn load() -> Result<ConnectionRegistry> {
@@ -98,11 +98,11 @@ pub struct ResolvedCred {
 ///
 /// Matches the request host against the user's registry first, then the
 /// built-in [`default_registry`] (github.com / gitlab.com), then
-/// a generic per-host env convention. A matched connection's `secret_refs`
-/// are tried in order (keychain locally, the canonical env var in CI) via the
+/// a generic per-host env convention, then the logins `tbzl-login` made.
+/// A matched connection's `secret_refs` are tried in order (keychain locally, the canonical env var in CI) via the
 /// [`secretstore::Resolver`]. Best-effort: a corrupt registry or a keychain
 /// error degrades to the next option / anonymous rather than failing the
-/// build. Does NOT refresh expired tokens.
+/// build. Only a login's token is refreshed, by `tbzl-login` ([`crate::login`]).
 pub fn resolve(req_uri: &str) -> Result<Option<ResolvedCred>> {
     let host = uri::host_of(req_uri);
     if host.is_empty() {
@@ -161,7 +161,29 @@ pub fn resolve(req_uri: &str) -> Result<Option<ResolvedCred>> {
             warning: None,
         }));
     }
+    // A login made with `tbzl-login`, tried last so that a variable set for one
+    // build still wins. A login that yields no token says why on stderr and falls
+    // through; the helper then refuses to answer anonymously for that host.
+    if login::covers(host) {
+        match login::token(host) {
+            Ok(token) => {
+                return Ok(Some(ResolvedCred {
+                    header: "Authorization".to_string(),
+                    value: format!("Bearer {}", token.value),
+                    expires: Some(rfc3339_utc(ask_again_at(token.expires_at, now_secs()))),
+                    warning: None,
+                }))
+            }
+            Err(e) => eprintln!("cred-helper: {e:#}"),
+        }
+    }
     Ok(None)
+}
+
+/// When Bazel should ask again for a token that ends at `expires_at`: two minutes
+/// early, so a request sent just before then is still accepted, but never in the past.
+fn ask_again_at(expires_at: u64, now: u64) -> u64 {
+    expires_at.saturating_sub(login::MARGIN_SECS).max(now + 1)
 }
 
 /// The refreshable per-host token file (`TBZL_TOKEN_FILE_<sanitized host>`),
@@ -548,6 +570,13 @@ mod tests {
         std::env::set_var(var, "tok");
         assert_eq!(super::host_env_token("git.example.com").as_deref(), Some("tok"));
         std::env::remove_var(var);
+    }
+
+    #[test]
+    fn a_login_token_is_asked_for_again_before_it_ends() {
+        assert_eq!(super::ask_again_at(1_900, 1_000), 1_780);
+        assert_eq!(super::ask_again_at(1_050, 1_000), 1_001);
+        assert_eq!(super::ask_again_at(0, 1_000), 1_001);
     }
 
     #[test]
