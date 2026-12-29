@@ -165,10 +165,15 @@ fn pick<'a>(teams: &'a [Value], wanted: &str) -> Result<&'a Value> {
 }
 
 /// Checks an id before it becomes part of an address.
-fn accept(issuer: &str, access_token: &str, id: &str) -> Result<()> {
+pub fn path_part(id: &str) -> Result<&str> {
     let safe = |b: u8| b.is_ascii_alphanumeric() || b == b'-' || b == b'_';
-    ensure!(id.bytes().all(safe), "the team has an unusable id");
-    let url = format!("{issuer}/v1/tenants/{id}/accept");
+    let usable = !id.is_empty() && id.bytes().all(safe);
+    ensure!(usable, "the team has an unusable id");
+    Ok(id)
+}
+
+fn accept(issuer: &str, access_token: &str, id: &str) -> Result<()> {
+    let url = format!("{issuer}/v1/tenants/{}/accept", path_part(id)?);
     post_json(&url, access_token, &json!({}))?.ok("accept the invitation")?;
     Ok(())
 }

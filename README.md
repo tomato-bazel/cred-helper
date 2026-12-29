@@ -146,6 +146,26 @@ sign-in on a laptop, from GitHub in a job. Builds that renew at once wait for ea
 - `tbzl-login status` lists the logins. `tbzl-login logout --host <host>` forgets one on this
   machine; it does not end the sign-in at the provider.
 
+### Linking a GitHub organization
+
+A job can only sign in once its organization is linked to your team. An owner of the
+organization does this once, after `tbzl-login login`, on a machine with a browser:
+
+```sh
+tbzl-login link --org acme-inc
+```
+
+It prints a page on which to connect your GitHub account, and, if our GitHub App is not on the
+organization yet, a second one to install it. The token service asks GitHub whether you own the
+organization, and forgets your GitHub account once the link is made.
+
+⚠ A link covers every repository of the organization and every branch, pull requests included.
+
+`tbzl-login unlink --org acme-inc` ends it. Uninstalling the App does not.
+
+The browser comes back to `http://127.0.0.1:47821/github`. That address is on a list at the
+sign-in provider, so it cannot change without changing the list first.
+
 ## Names
 
 Everything the helper reads is named for Tomato Bazel. The names are a contract

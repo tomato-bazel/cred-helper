@@ -630,7 +630,9 @@ name = "tbzl-login"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64",
  "credresolve",
+ "ring",
  "serde_json",
  "ureq",
 ]

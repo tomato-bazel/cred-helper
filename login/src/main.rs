@@ -15,7 +15,10 @@
 
 mod flow;
 mod http;
+mod link;
 mod store;
+
+use std::time::{Duration, Instant};
 
 use anyhow::{bail, ensure, Context, Result};
 use credresolve::login::{self, Login, Source, MARGIN_SECS};
@@ -36,6 +39,10 @@ usage: tbzl-login <command> [options]
   github  sign in as this GitHub Actions job (needs `permissions: id-token: write`)
             --issuer, --host, --team and --scope as above; --team is required
             --audience <aud>     default: the issuer
+  link    let the GitHub Actions jobs of an organization sign in to your team
+            --org <name>         the GitHub organization, which you must own
+            --host <host>        the login to use; needed when you have several
+  unlink  end that: --org <name>, and --host as above
   status  list the logins
   logout  forget a login: --host <host>, or --all
   token   print a token as JSON, for the credential helper: --host <host>
@@ -62,6 +69,7 @@ struct Options {
     new_team: String,
     scope: String,
     audience: String,
+    org: String,
     all: bool,
 }
 
@@ -70,6 +78,7 @@ fn options(command: &str, mut args: impl Iterator<Item = String>) -> Result<Opti
     let allowed: &[&str] = match command {
         "login" => &["--issuer", "--host", "--team", "--new-team", "--scope"],
         "github" => &["--issuer", "--host", "--team", "--scope", "--audience"],
+        "link" | "unlink" => &["--org", "--host"],
         "logout" => &["--host", "--all"],
         "token" => &["--host"],
         _ => &[],
@@ -97,6 +106,7 @@ fn options(command: &str, mut args: impl Iterator<Item = String>) -> Result<Opti
             "--team" => o.team = value,
             "--new-team" => o.new_team = value,
             "--scope" => o.scope = value,
+            "--org" => o.org = value,
             _ => o.audience = value,
         }
     }
@@ -108,6 +118,7 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
     match command.as_str() {
         "login" => sign_in(options(&command, args)?),
         "github" => github(options(&command, args)?),
+        "link" | "unlink" => organization(&command, &options(&command, args)?),
         "status" => {
             options(&command, args)?;
             status()
@@ -189,6 +200,60 @@ fn github(o: Options) -> Result<()> {
     keep(login, &session)?;
     eprintln!("This job is signed in to {}.", plain(&team));
     Ok(())
+}
+
+/// How long to use a person's sign-in before asking for a new one. It lasts five minutes.
+const FRESH: Duration = Duration::from_secs(180);
+
+fn organization(command: &str, o: &Options) -> Result<()> {
+    ensure!(!o.org.is_empty(), "--org is required");
+    let logins = login::load()?;
+    let login = own_login(&logins, &o.hosts)?;
+    let mut sign_in: Option<(Instant, String)> = None;
+    let access = || match &sign_in {
+        Some((since, token)) if since.elapsed() < FRESH => Ok(token.clone()),
+        _ => {
+            let _one = store::lock(login)?;
+            let token = sign_in_again(login, &mut store::read(login)?)?;
+            sign_in = Some((Instant::now(), token.clone()));
+            Ok(token)
+        }
+    };
+    let mut client = link::Client {
+        issuer: &login.issuer,
+        team: &login.tenant,
+        access: Box::new(access),
+    };
+    if command == "unlink" {
+        let name = client.unlink(&o.org)?;
+        eprintln!(
+            "Unlinked {name}. Its jobs get no new tokens; the last ones end within the hour."
+        );
+        return Ok(());
+    }
+    let name = client.link(&o.org)?;
+    eprintln!(
+        "Linked {name}. Jobs in all of its repositories can now sign in with\n  \
+         tbzl-login github --issuer {} --host {} --team {}",
+        plain(&login.issuer),
+        plain(login.id()),
+        plain(&login.tenant)
+    );
+    Ok(())
+}
+
+/// The person's login for one of `hosts`, or the only one there is.
+fn own_login<'a>(logins: &'a [Login], hosts: &[String]) -> Result<&'a Login> {
+    let own = logins.iter().filter(|l| l.source == Source::Person);
+    let own = own.filter(|l| hosts.is_empty() || l.hosts.iter().any(|h| hosts.contains(h)));
+    match own.collect::<Vec<_>>().as_slice() {
+        [one] => Ok(one),
+        [] => bail!("sign in with `tbzl-login login` first"),
+        several => {
+            let ids: Vec<_> = several.iter().map(|l| plain(l.id())).collect();
+            bail!("choose a login with --host <host>: {}", ids.join(", "))
+        }
+    }
 }
 
 /// Saves a login, replacing any that covered one of its hosts.
@@ -278,20 +343,23 @@ fn token(host: &str) -> Result<()> {
 fn renew(login: &Login, session: &mut Session) -> Result<()> {
     let proof = match login.source {
         Source::GithubActions => flow::github_token(&login.audience)?,
-        Source::Person => {
-            let provider = flow::provider(&login.issuer)?;
-            let person = flow::refresh(&provider, &session.refresh_token)
-                .with_context(|| format!("renew the sign-in for {}", login.id()))?;
-            // Saved before it is used: the old refresh token no longer works.
-            session.refresh_token = person.refresh_token;
-            store::write(login, session)?;
-            person.access_token
-        }
+        Source::Person => sign_in_again(login, session)?,
     };
     let minted = flow::exchange(login, &proof)?;
     session.token = minted.token;
     session.expires_at = minted.expires_at;
     store::write(login, session)
+}
+
+/// A new sign-in for a person, from the one that is kept. The caller holds the login's lock.
+fn sign_in_again(login: &Login, session: &mut Session) -> Result<String> {
+    let provider = flow::provider(&login.issuer)?;
+    let person = flow::refresh(&provider, &session.refresh_token)
+        .with_context(|| format!("renew the sign-in for {}", login.id()))?;
+    // Saved before it is used: the old refresh token no longer works.
+    session.refresh_token = person.refresh_token;
+    store::write(login, session)?;
+    Ok(person.access_token)
 }
 
 #[cfg(test)]
@@ -324,6 +392,9 @@ mod tests {
         assert!(parse("login", &["--host", "https://a.example"]).is_err());
         assert!(parse("status", &["--host", "a.example"]).is_err());
         assert!(parse("github", &["--issuer", "http://id.example"]).is_err());
+        assert_eq!(parse("link", &["--org", "acme"]).unwrap().org, "acme");
+        assert!(parse("link", &["--all"]).is_err());
+        assert!(parse("login", &["--org", "acme"]).is_err());
     }
 
     #[test]
