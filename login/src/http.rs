@@ -7,6 +7,8 @@ use serde_json::Value;
 
 /// Bazel gives the credential helper ten seconds, and a renewal is up to three requests.
 const TIMEOUT: Duration = Duration::from_secs(5);
+/// For a request that a person waits for, and that the server answers by asking others.
+const PATIENT: Duration = Duration::from_secs(30);
 const RETRY_AFTER: Duration = Duration::from_millis(300);
 
 /// A server's answer. Every server here speaks JSON, errors included.
@@ -53,6 +55,11 @@ pub fn plain(text: &str) -> String {
     text.chars().filter(|c| !c.is_control()).take(300).collect()
 }
 
+/// The same for an address that is to be opened, which would be useless when cut.
+pub fn printable(url: &str) -> String {
+    url.chars().filter(|c| !c.is_control()).collect()
+}
+
 /// A string field that must be there. The error names the field, never the contents.
 pub fn field<'a>(body: &'a Value, key: &str) -> Result<&'a str> {
     let value = body
@@ -73,10 +80,21 @@ pub fn post_form(url: &str, form: &[(&str, &str)]) -> Result<Reply> {
 pub fn post_json(url: &str, bearer: &str, body: &Value) -> Result<Reply> {
     let text = body.to_string();
     // Sent once: a repeat of a request that did go through would fail as a duplicate.
-    once("POST", url, Some(bearer), |request| {
+    once("POST", url, Some(bearer), TIMEOUT, |request| {
         request
             .set("Content-Type", "application/json")
             .send_string(&text)
+    })
+}
+
+/// One request, sent once, with time for the server to ask others before it answers.
+pub fn call(method: &str, url: &str, bearer: &str, body: Option<&Value>) -> Result<Reply> {
+    let text = body.map(Value::to_string);
+    once(method, url, Some(bearer), PATIENT, |request| match &text {
+        Some(text) => request
+            .set("Content-Type", "application/json")
+            .send_string(text),
+        None => request.call(),
     })
 }
 
@@ -87,11 +105,11 @@ fn send(
     bearer: Option<&str>,
     call: impl Fn(ureq::Request) -> Result<ureq::Response, ureq::Error>,
 ) -> Result<Reply> {
-    match once(method, url, bearer, &call) {
+    match once(method, url, bearer, TIMEOUT, &call) {
         Ok(reply) if reply.status < 500 => Ok(reply),
         _ => {
             std::thread::sleep(RETRY_AFTER);
-            once(method, url, bearer, &call)
+            once(method, url, bearer, TIMEOUT, &call)
         }
     }
 }
@@ -100,11 +118,12 @@ fn once(
     method: &str,
     url: &str,
     bearer: Option<&str>,
+    timeout: Duration,
     call: impl Fn(ureq::Request) -> Result<ureq::Response, ureq::Error>,
 ) -> Result<Reply> {
     let url = checked_url(url)?;
     let agent = ureq::AgentBuilder::new()
-        .timeout(TIMEOUT)
+        .timeout(timeout)
         // A redirect could carry a token to another server.
         .redirects(0)
         // The usual HTTPS_PROXY variables, but never for this machine.

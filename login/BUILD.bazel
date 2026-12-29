@@ -17,6 +17,8 @@ rust_binary(
     deps = [
         "//credresolve",
         "@crates//:anyhow",
+        "@crates//:base64",
+        "@crates//:ring",
         "@crates//:serde_json",
         "@crates//:ureq",
     ],
@@ -41,6 +43,11 @@ rust_test(
         "HELPER": "$(rootpath //cred-helper:cred_helper)",
         "LOGIN": "$(rootpath :tbzl-login)",
     },
+    deps = [
+        "@crates//:base64",
+        "@crates//:ring",
+        "@crates//:serde_json",
+    ],
 )
 
 exports_files(["Cargo.toml"])

@@ -8,6 +8,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::{Arc, Mutex};
 
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use serde_json::{json, Value};
+
 /// What the fake servers know.
 #[derive(Default)]
 struct World {
@@ -22,6 +25,12 @@ struct World {
     /// The forms sent to the token service.
     exchanges: Vec<HashMap<String, String>>,
     down: bool,
+    /// The challenge of a GitHub connection that has begun.
+    challenge: Option<String>,
+    connected: bool,
+    /// The organizations with our App that the person is in: number, name, owner.
+    organizations: Vec<(u64, &'static str, bool)>,
+    linked: Vec<u64>,
 }
 
 struct Fake {
@@ -77,13 +86,86 @@ fn serve(mut stream: &TcpStream, base: &str, world: &Mutex<World>) {
     let mut body = vec![0; length];
     reader.read_exact(&mut body).unwrap();
     let path = first.split(' ').nth(1).unwrap_or_default();
-    let form = form(&String::from_utf8(body).unwrap());
-    let (status, answer) = answer(path, &bearer, form, base, &mut world.lock().unwrap());
+    let body = String::from_utf8(body).unwrap();
+    let (status, answer) = {
+        let world = &mut world.lock().unwrap();
+        // A sign-in that was renewed since is refused, as one that ended would be.
+        let current = bearer == format!("Bearer person-{}", world.refresh);
+        match github(first.split(' ').next().unwrap(), path, &body, base, world) {
+            Some(_) if !current => (401, r#"{"error":"sign in first"}"#.into()),
+            Some((status, body)) => (status, body.to_string()),
+            None => answer(path, &bearer, form(&body), base, world),
+        }
+    };
     let _ = write!(
         stream,
         "HTTP/1.1 {status} x\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{answer}",
         answer.len()
     );
+}
+
+/// The part about GitHub organizations.
+fn github(
+    method: &str,
+    path: &str,
+    body: &str,
+    base: &str,
+    world: &mut World,
+) -> Option<(u16, Value)> {
+    let team = path.strip_prefix("/v1/tenants/t-1/github");
+    if team.is_none() && !path.starts_with("/v1/github") {
+        return None;
+    }
+    let body: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+    let all = &world.organizations;
+    Some(match (method, path, team) {
+        ("POST", "/v1/github/connect", _) => {
+            assert!(body["return_to"].as_str().unwrap().ends_with("/github"));
+            world.challenge = body["code_challenge"].as_str().map(str::to_string);
+            // Longer than what `plain` lets through, as the real ones are.
+            let url = format!("{base}/connect?{}", "x".repeat(400));
+            (200, json!({"url": url, "state": "st at"}))
+        }
+        ("POST", "/v1/github/finish", _) => {
+            let verifier = body["code_verifier"].as_str().unwrap();
+            let digest = ring::digest::digest(&ring::digest::SHA256, verifier.as_bytes());
+            let fits = world.challenge.take() == Some(URL_SAFE_NO_PAD.encode(digest));
+            assert!(fits && body["connect_code"] == "co/de" && body["state"] == "st at");
+            world.connected = true;
+            (204, Value::Null)
+        }
+        ("GET", "/v1/github", _) => {
+            let all = all.iter().filter(|_| world.connected);
+            let all =
+                all.map(|(id, login, admin)| json!({"id": id, "login": login, "admin": admin}));
+            let install = format!("{base}/install");
+            (
+                200,
+                json!({"connected": world.connected, "install_url": install,
+                       "organizations": all.collect::<Vec<_>>()}),
+            )
+        }
+        ("DELETE", "/v1/github", _) => {
+            world.connected = false;
+            (204, Value::Null)
+        }
+        ("GET", _, Some("")) => {
+            let all = all.iter().filter(|(id, ..)| world.linked.contains(id));
+            let all = all.map(|(id, login, _)| json!({"id": id, "login": login}));
+            (200, json!({"organizations": all.collect::<Vec<_>>()}))
+        }
+        ("PUT", _, Some(id)) => {
+            assert!(world.connected);
+            world.linked.push(id[1..].parse().unwrap());
+            (200, json!({}))
+        }
+        ("DELETE", _, Some(id)) => {
+            let id: u64 = id[1..].parse().unwrap();
+            world.linked.retain(|one| *one != id);
+            (204, Value::Null)
+        }
+        _ => (404, json!({"error": "no such page"})),
+    })
 }
 
 fn form(body: &str) -> HashMap<String, String> {
@@ -407,4 +489,102 @@ fn a_missing_login_program_is_named() {
     let out = machine.ask("cache.example", &[]);
     assert!(!out.status.success());
     assert!(text(&out.stderr).contains("Install tbzl-login beside the credential helper"));
+}
+
+/// Runs `link`, visits its page like a browser with `query`, and calls `meanwhile` when the
+/// program waits for the App.
+fn link(machine: &Machine, org: &str, query: &str, meanwhile: impl Fn()) -> (bool, String) {
+    // Free again at the end of this line, and nothing else asks for it by number.
+    let free = |listener: TcpListener| listener.local_addr().unwrap().port();
+    let port = free(TcpListener::bind("127.0.0.1:0").unwrap());
+    let mut child = machine
+        .command("tbzl-login")
+        .args(["link", "--org", org])
+        .env("TBZL_LOGIN_PORT", port.to_string())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut shown = String::new();
+    for line in BufReader::new(child.stderr.take().unwrap()).lines() {
+        let line = line.unwrap();
+        if line.contains("/connect?") {
+            assert!(line.ends_with(&"x".repeat(400)), "{line}");
+            // A connection that a browser opens and never uses, and two that are not ours.
+            let _idle = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            assert!(visit(port, "/favicon.ico").starts_with("HTTP/1.1 404"));
+            let other = visit(port, "/github?connect_code=theirs&state=other");
+            assert!(other.starts_with("HTTP/1.1 400"), "{other}");
+            assert!(visit(port, query).starts_with("HTTP/1.1 200"));
+        }
+        if line.contains("Waiting") {
+            meanwhile();
+        }
+        shown += &(line + "\n");
+    }
+    (child.wait().unwrap().success(), shown)
+}
+
+fn visit(port: u16, target: &str) -> String {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    write!(stream, "GET {target} HTTP/1.1\r\nhost: x\r\n\r\n").unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    answer
+}
+
+const BACK: &str = "/github?connect_code=co%2Fde&state=st%20at";
+
+#[test]
+fn an_owner_links_an_organization_and_unlinks_it() {
+    let (fake, machine) = (Fake::start(900), Machine::new("link"));
+    let before = machine.login(&["link", "--org", "acme-inc"]);
+    assert!(text(&before.stderr).contains("sign in with `tbzl-login login` first"));
+    machine.sign_in(&fake);
+
+    // The App is installed only when the program asks for it.
+    let (ok, shown) = link(&machine, "acme-inc", BACK, || {
+        fake.set(|world| world.organizations = vec![(7, "Acme-Inc", true), (8, "other", false)]);
+    });
+    assert!(ok, "{shown}");
+    assert!(
+        shown.contains("/install") && shown.contains("Linked Acme-Inc"),
+        "{shown}"
+    );
+    assert!(shown.contains("--host cache.example --team t-1"), "{shown}");
+    for secret in ["person-", "refresh-", "co/de"] {
+        assert!(!shown.contains(secret), "{shown}");
+    }
+    {
+        let world = fake.world.lock().unwrap();
+        assert_eq!(world.linked, [7]);
+        assert!(!world.connected, "the GitHub account is not kept");
+    }
+    // The login still works after its sign-in was renewed.
+    assert_token(&machine.ask("cache.example", &[]), "minted-1");
+
+    let wrong = machine.login(&["unlink", "--org", "other"]);
+    assert!(text(&wrong.stderr).contains("these are: Acme-Inc"));
+    let out = machine.login(&["unlink", "--org", "ACME-inc"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(fake.world.lock().unwrap().linked.is_empty());
+}
+
+#[test]
+fn a_member_who_is_no_owner_cannot_link() {
+    let (fake, machine) = (Fake::start(900), Machine::new("member"));
+    machine.sign_in(&fake);
+    fake.set(|world| world.organizations = vec![(8, "other", false)]);
+    let (ok, shown) = link(&machine, "other", BACK, || ());
+    assert!(!ok && shown.contains("only an owner of it"), "{shown}");
+    assert!(fake.world.lock().unwrap().linked.is_empty());
+}
+
+#[test]
+fn refusing_at_github_ends_the_command() {
+    let (fake, machine) = (Fake::start(900), Machine::new("refused"));
+    machine.sign_in(&fake);
+    let refused = "/github?error=access_denied&state=st+at";
+    let (ok, shown) = link(&machine, "other", refused, || ());
+    assert!(!ok && shown.contains("access_denied"), "{shown}");
+    assert!(!fake.world.lock().unwrap().connected);
 }
